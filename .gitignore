@@ -8,4 +8,8 @@ data/
 dist/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 *.duckdb
+*.duckdb.wal
+*.pem
+*.key
