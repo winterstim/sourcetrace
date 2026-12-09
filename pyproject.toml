@@ -30,7 +30,18 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["core_verify", "sourcetrace_platform", "platform_cli"]
+known-first-party = [
+    "core_verify",
+    "sourcetrace_platform",
+    "platform_cli",
+    "llm_adapter",
+    "ingest_docs",
+    "registry_sync",
+    "clean_reconcile",
+    "extract",
+    "mcp_bench",
+    "report",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "services"]
@@ -38,6 +49,7 @@ addopts = "-ra"
 
 [tool.mypy]
 python_version = "3.12"
+plugins = ["pydantic.mypy"]
 warn_unused_configs = true
 disallow_untyped_defs = true
 check_untyped_defs = true

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from platform_cli import __main__ as cli_mod
 from platform_cli.__main__ import main
@@ -26,12 +27,12 @@ def test_platform_cli_migrate_and_storage_check(
 
 
 def test_platform_cli_migrate_custom_migrations_dir(
-    pg_dsn: str,
+    test_database_url: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ENV", "ci")
-    monkeypatch.setenv("DATABASE_URL", pg_dsn)
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
 
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
     (tmp_path / "0001_platform_init.sql").write_text(init_sql, encoding="utf-8")
@@ -40,7 +41,7 @@ def test_platform_cli_migrate_custom_migrations_dir(
         encoding="utf-8",
     )
 
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     with get_connection("platform", settings=settings) as conn:
         conn.execute("DROP SCHEMA IF EXISTS platform CASCADE")
         conn.commit()

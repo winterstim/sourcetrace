@@ -5,37 +5,56 @@ from urllib.parse import urlsplit, urlunsplit
 import psycopg
 import pytest
 from psycopg import sql
+from pydantic import SecretStr
 
 from sourcetrace_platform.config import BasePlatformSettings
 from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
 
 DEFAULT_TEST_DSN = "postgres://postgres:postgres@localhost:5432/sourcetrace_platform"
+_PROTECTED_DB_NAMES = frozenset({"", "postgres", "template0", "template1"})
 
 
-def _ensure_test_database(dsn: str) -> tuple[str, bool]:
-    try:
-        with psycopg.connect(dsn, connect_timeout=5):
-            return dsn, False
-    except psycopg.OperationalError as exc:
-        if "does not exist" not in str(exc):
-            raise
-        parts = urlsplit(dsn)
-        db_name = parts.path.lstrip("/") or "sourcetrace_platform"
-        admin_dsn = urlunsplit(parts._replace(path="/postgres"))
-        with psycopg.connect(admin_dsn, autocommit=True, connect_timeout=5) as admin_conn:
-            exists = admin_conn.execute(
-                "SELECT 1 FROM pg_database WHERE datname = %s", (db_name,)
-            ).fetchone()
-            if exists is None:
-                admin_conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
-        return dsn, True
+def _derive_test_database_urls() -> tuple[str, str, str]:
+    raw_database_url = os.environ.get("DATABASE_URL")
+    raw_admin_url = os.environ.get("ADMIN_DATABASE_URL")
+    base_dsn = raw_database_url or raw_admin_url or DEFAULT_TEST_DSN
+    parts = urlsplit(base_dsn)
+    source_db = parts.path.lstrip("/")
+
+    if source_db in _PROTECTED_DB_NAMES:
+        test_db_name = "sourcetrace_platform_test"
+    elif source_db.endswith("_test"):
+        test_db_name = source_db
+    else:
+        test_db_name = f"{source_db}_test"
+
+    if test_db_name in _PROTECTED_DB_NAMES:
+        raise RuntimeError(f"Refusing to use protected test database name: {test_db_name!r}")
+    if raw_database_url:
+        live_db = urlsplit(raw_database_url).path.lstrip("/")
+        if live_db and not live_db.endswith("_test") and test_db_name == live_db:
+            raise RuntimeError(
+                f"Refusing to run destructive tests against live database {live_db!r}"
+            )
+
+    test_dsn = urlunsplit(parts._replace(path=f"/{test_db_name}"))
+    admin_dsn = raw_admin_url or urlunsplit(parts._replace(path="/postgres"))
+    return test_dsn, admin_dsn, test_db_name
 
 
-def _drop_test_database(dsn: str) -> None:
-    parts = urlsplit(dsn)
-    db_name = parts.path.lstrip("/") or "sourcetrace_platform"
-    admin_dsn = urlunsplit(parts._replace(path="/postgres"))
+def _recreate_test_database(admin_dsn: str, db_name: str) -> None:
+    with psycopg.connect(admin_dsn, autocommit=True, connect_timeout=5) as admin_conn:
+        admin_conn.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            "WHERE datname = %s AND pid <> pg_backend_pid()",
+            (db_name,),
+        )
+        admin_conn.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name)))
+        admin_conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db_name)))
+
+
+def _drop_test_database(admin_dsn: str, db_name: str) -> None:
     with psycopg.connect(admin_dsn, autocommit=True, connect_timeout=5) as admin_conn:
         admin_conn.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
@@ -46,23 +65,32 @@ def _drop_test_database(dsn: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def pg_dsn() -> Iterator[str]:
-    raw_dsn = os.environ.get("DATABASE_URL") or DEFAULT_TEST_DSN
-    dsn, created = _ensure_test_database(raw_dsn)
+def test_database_url() -> Iterator[str]:
+    test_dsn, admin_dsn, test_db_name = _derive_test_database_urls()
+    _recreate_test_database(admin_dsn, test_db_name)
+    prev_database_url = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = test_dsn
     try:
-        yield dsn
+        yield test_dsn
     finally:
         close_pools()
-        if created:
-            _drop_test_database(dsn)
+        if prev_database_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = prev_database_url
+        _drop_test_database(admin_dsn, test_db_name)
 
 
 @pytest.fixture
-def clean_platform_db(pg_dsn: str) -> Iterator[str]:
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+def clean_platform_db(
+    test_database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[str]:
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     with get_connection("platform", settings=settings) as conn:
         conn.execute("DROP SCHEMA IF EXISTS platform CASCADE")
         conn.commit()
         apply_all(conn)
-    yield pg_dsn
+    yield test_database_url
     close_pools()

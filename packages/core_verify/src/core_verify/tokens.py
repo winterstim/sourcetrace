@@ -6,6 +6,8 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 from core_verify.models import (
     BBoxNorm,
     DocumentParseError,
@@ -147,9 +149,23 @@ def format_page_tokens(page: ParsedPage) -> str:
     return "\n".join(" ".join(line) for line in lines)
 
 
+class _CacheSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    data_dir: str = "./data"
+
+
 def default_cache_dir() -> Path:
     """Return the default compressed page-token cache directory under DATA_DIR."""
-    return Path(os.getenv("DATA_DIR") or "./data") / "extract" / "pages"
+    env_dir = os.getenv("DATA_DIR")
+    if env_dir:
+        return Path(env_dir) / "extract" / "pages"
+    configured = _CacheSettings().data_dir
+    return Path(configured or "./data") / "extract" / "pages"
 
 
 def write_cached_document(doc: ParsedDocument, cache_dir: Path) -> Path:

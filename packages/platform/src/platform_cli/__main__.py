@@ -35,7 +35,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    settings = BasePlatformSettings()  # type: ignore[call-arg]
+    settings = BasePlatformSettings()
     logger = configure_logging("platform", settings)
 
     try:

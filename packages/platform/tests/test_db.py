@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import psycopg
 import psycopg_pool
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from sourcetrace_platform import db as db_mod
 from sourcetrace_platform.config import BasePlatformSettings
@@ -26,7 +26,7 @@ from sourcetrace_platform.db import close_pools, get_connection
     ],
 )
 def test_get_connection_sets_search_path(clean_platform_db: str, service_name: str) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=clean_platform_db)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(clean_platform_db))
     with get_connection(service_name, settings=settings) as conn:
         row = conn.execute("SHOW search_path").fetchone()
         assert row is not None
@@ -37,7 +37,7 @@ def test_get_connection_sets_search_path(clean_platform_db: str, service_name: s
 def test_get_connection_rolls_back_real_postgres_transaction_on_error(
     clean_platform_db: str,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=clean_platform_db)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(clean_platform_db))
     with get_connection("platform", settings=settings) as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS platform.rollback_check (id INT PRIMARY KEY)")
         conn.commit()

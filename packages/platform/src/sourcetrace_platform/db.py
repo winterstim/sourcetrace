@@ -34,7 +34,7 @@ def _validate_service_name(service_name: str) -> None:
 def _resolve_dsn(dsn: str | None, settings: BasePlatformSettings | None) -> str:
     if dsn is not None:
         return dsn
-    resolved_settings = settings if settings is not None else BasePlatformSettings()  # type: ignore[call-arg]
+    resolved_settings = settings if settings is not None else BasePlatformSettings()
     return resolved_settings.database_url.get_secret_value()
 
 

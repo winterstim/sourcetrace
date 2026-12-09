@@ -72,7 +72,7 @@ def test_missing_database_url_raises_validation_error(
     monkeypatch.chdir(tmp_path)
 
     with pytest.raises(ValidationError, match="database_url"):
-        BasePlatformSettings(_env_file=None)  # type: ignore[call-arg]
+        BasePlatformSettings(_env_file=None)
 
 
 def test_invalid_env_value_raises_validation_error(
@@ -82,7 +82,7 @@ def test_invalid_env_value_raises_validation_error(
     monkeypatch.setenv("ENV", "staging")
 
     with pytest.raises(ValidationError, match="env"):
-        BasePlatformSettings(_env_file=None)  # type: ignore[call-arg]
+        BasePlatformSettings(_env_file=None)
 
 
 def test_settings_defaults_dotenv_loading_and_extra_ignored(
@@ -100,7 +100,7 @@ def test_settings_defaults_dotenv_loading_and_extra_ignored(
     )
     monkeypatch.chdir(tmp_path)
 
-    settings = BasePlatformSettings()  # type: ignore[call-arg]
+    settings = BasePlatformSettings()
     assert settings.env == "local"
     assert settings.data_dir == Path("./data")
     assert settings.log_level == "INFO"

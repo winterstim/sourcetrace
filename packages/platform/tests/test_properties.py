@@ -155,10 +155,10 @@ def test_property_migration_checksum_and_ordering_determinism(payloads: list[str
     )
 )
 def test_property_apply_all_ordering_idempotency_and_tamper_detection_pg(
-    pg_dsn: str,
+    test_database_url: str,
     slugs: list[str],
 ) -> None:
-    cfg = BasePlatformSettings(env="ci", database_url=SecretStr(pg_dsn))
+    cfg = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
 
     with tempfile.TemporaryDirectory() as tmp_dir_str:

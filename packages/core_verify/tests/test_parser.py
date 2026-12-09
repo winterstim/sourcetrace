@@ -25,7 +25,7 @@ from core_verify import (
     read_cached_document,
     write_cached_document,
 )
-from core_verify.tokens import resolve_safe_output_path
+from core_verify.tokens import default_cache_dir, resolve_safe_output_path
 
 
 def _hex_id(label: str) -> str:
@@ -602,3 +602,24 @@ def test_parse_rejects_oversized_file(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(parser_mod, "MAX_HTML_BYTES", 10)
     with pytest.raises(DocumentParseError, match="byte limit"):
         parse_document(html_path, _hex_id("oversize"), cache_dir=tmp_path / "cache")
+
+
+def test_default_cache_dir_resolves_dotenv_and_env_precedence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    assert default_cache_dir() == Path("./data/extract/pages")
+
+    dotenv_root = tmp_path / "dotenv_data"
+    (tmp_path / ".env").write_text(
+        f"DATA_DIR={dotenv_root}\nUNRELATED_KEY=ignored\n",
+        encoding="utf-8",
+    )
+    assert default_cache_dir() == dotenv_root / "extract" / "pages"
+
+    env_root = tmp_path / "env_data"
+    monkeypatch.setenv("DATA_DIR", str(env_root))
+    assert default_cache_dir() == env_root / "extract" / "pages"

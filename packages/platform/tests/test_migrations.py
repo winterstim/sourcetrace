@@ -1,7 +1,9 @@
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
+from pydantic import SecretStr
 
 from sourcetrace_platform.config import BasePlatformSettings
 from sourcetrace_platform.db import get_connection
@@ -12,11 +14,17 @@ from sourcetrace_platform.migrations import (
 )
 
 
+def test_test_database_url_is_isolated(test_database_url: str) -> None:
+    db_name = urlsplit(test_database_url).path.lstrip("/")
+    assert db_name.endswith("_test")
+    assert db_name not in {"", "postgres", "template0", "template1", "sourcetrace_platform"}
+
+
 def test_migrations_idempotent_and_checksum_verified(
-    pg_dsn: str,
+    test_database_url: str,
     tmp_path: Path,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
     (tmp_path / "0001_platform_init.sql").write_text(init_sql, encoding="utf-8")
     (tmp_path / "0002_test_table.sql").write_text(
@@ -46,7 +54,7 @@ def test_migrations_nonexistent_dir_raises_file_not_found(
     clean_platform_db: str,
     tmp_path: Path,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=clean_platform_db)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(clean_platform_db))
     missing_dir = tmp_path / "missing_migrations_dir"
     with (
         get_connection("platform", settings=settings) as conn,
@@ -56,10 +64,10 @@ def test_migrations_nonexistent_dir_raises_file_not_found(
 
 
 def test_migrations_prevalidates_all_checksums_before_executing_unapplied(
-    pg_dsn: str,
+    test_database_url: str,
     tmp_path: Path,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
     (tmp_path / "0001_platform_init.sql").write_text(init_sql, encoding="utf-8")
     (tmp_path / "0003_existing.sql").write_text(
@@ -97,10 +105,10 @@ def test_migrations_prevalidates_all_checksums_before_executing_unapplied(
 
 
 def test_migrations_sql_syntax_error_rolls_back_cleanly(
-    pg_dsn: str,
+    test_database_url: str,
     tmp_path: Path,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
     (tmp_path / "0001_platform_init.sql").write_text(init_sql, encoding="utf-8")
     (tmp_path / "0002_broken.sql").write_text(
@@ -125,10 +133,10 @@ def test_migrations_sql_syntax_error_rolls_back_cleanly(
 
 
 def test_migrations_empty_sql_file_recorded_and_idempotent(
-    pg_dsn: str,
+    test_database_url: str,
     tmp_path: Path,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
     (tmp_path / "0001_platform_init.sql").write_text(init_sql, encoding="utf-8")
     (tmp_path / "0002_empty.sql").write_text("   \n\t\n", encoding="utf-8")
@@ -145,10 +153,10 @@ def test_migrations_empty_sql_file_recorded_and_idempotent(
 
 
 def test_migrations_corrupted_utf8_bytes_fails_without_recording(
-    pg_dsn: str,
+    test_database_url: str,
     tmp_path: Path,
 ) -> None:
-    settings = BasePlatformSettings(env="ci", database_url=pg_dsn)  # type: ignore[arg-type]
+    settings = BasePlatformSettings(env="ci", database_url=SecretStr(test_database_url))
     init_sql = (default_migrations_dir() / "0001_platform_init.sql").read_text(encoding="utf-8")
     (tmp_path / "0001_platform_init.sql").write_text(init_sql, encoding="utf-8")
     (tmp_path / "0002_corrupt.sql").write_bytes(b"\xff\xfe\x00SELECT 1;")

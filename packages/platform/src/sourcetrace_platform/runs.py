@@ -142,7 +142,7 @@ def track_run(
     """Record a pipeline run lifecycle in platform.pipeline_runs with redacted error summaries."""
     resolved_settings = settings
     if resolved_settings is None and dsn is None:
-        resolved_settings = BasePlatformSettings()  # type: ignore[call-arg]
+        resolved_settings = BasePlatformSettings()
 
     run_id = uuid4()
     started_at = datetime.now(UTC)
