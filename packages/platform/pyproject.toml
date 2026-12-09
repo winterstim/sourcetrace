@@ -10,7 +10,7 @@ dependencies = [
     "pydantic>=2.14.4,<3",
     "pydantic-settings>=2.16.4",
     "structlog>=26.1",
-    "tenacity>=9.2",
+    "tenacity>=9.1,<9.2",
 ]
 
 [build-system]
