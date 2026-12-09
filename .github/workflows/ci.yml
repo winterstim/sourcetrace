@@ -40,7 +40,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr
 
       - name: Install workspace dependencies
         run: uv sync --all-packages --locked
@@ -53,7 +53,7 @@ jobs:
 
       - name: Type check (mypy, non-blocking)
         continue-on-error: true
-        run: uv run mypy packages $(find services -maxdepth 2 -name src -type d 2>/dev/null || true)
+        run: uv run mypy $(find packages services -maxdepth 2 -name src -type d 2>/dev/null || true)
 
       - name: Secret scan (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0

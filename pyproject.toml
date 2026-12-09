@@ -3,18 +3,20 @@ name = "sourcetrace"
 version = "0.1.0"
 description = "SourceTrace monorepo workspace"
 requires-python = ">=3.12,<3.13"
-dependencies = ["platform"]
+dependencies = ["core-verify", "platform"]
 
 [dependency-groups]
 dev = [
     "hypothesis>=6.100",
     "mypy>=1.14",
     "pytest>=9.2",
+    "reportlab>=5.1",
     "respx>=0.23",
     "ruff>=0.17",
 ]
 
 [tool.uv.sources]
+core-verify = { workspace = true }
 platform = { workspace = true }
 
 [tool.uv.workspace]
@@ -28,7 +30,7 @@ line-length = 100
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["sourcetrace_platform", "platform_cli"]
+known-first-party = ["core_verify", "sourcetrace_platform", "platform_cli"]
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "services"]
@@ -42,3 +44,7 @@ check_untyped_defs = true
 no_implicit_optional = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["pytesseract"]
+ignore_missing_imports = true

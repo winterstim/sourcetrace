@@ -1,0 +1,57 @@
+"""Document parsing, tokenization, and deterministic citation verification."""
+
+from core_verify.models import (
+    BBoxNorm,
+    DocumentParseError,
+    FieldCandidate,
+    NormalizedNumeric,
+    PageToken,
+    ParsedDocument,
+    ParsedPage,
+    ReasonCode,
+    RejectedField,
+    TokenCitation,
+    ValueType,
+    VerificationReport,
+    VerifiedField,
+    validate_doc_id,
+)
+from core_verify.parser import parse_document
+from core_verify.tokens import (
+    compute_tokens_sha256,
+    default_cache_dir,
+    format_page_tokens,
+    make_token_id,
+    read_cached_document,
+    tokens_in_padded_box,
+    union_bbox,
+    write_cached_document,
+)
+from core_verify.verifier import verify_extraction
+
+__all__ = [
+    "BBoxNorm",
+    "DocumentParseError",
+    "FieldCandidate",
+    "NormalizedNumeric",
+    "PageToken",
+    "ParsedDocument",
+    "ParsedPage",
+    "ReasonCode",
+    "RejectedField",
+    "TokenCitation",
+    "ValueType",
+    "VerificationReport",
+    "VerifiedField",
+    "compute_tokens_sha256",
+    "default_cache_dir",
+    "format_page_tokens",
+    "make_token_id",
+    "parse_document",
+    "read_cached_document",
+    "tokens_in_padded_box",
+    "union_bbox",
+    "validate_doc_id",
+    "verify_extraction",
+    "write_cached_document",
+]
