@@ -1,0 +1,24 @@
+[project]
+name = "registry-sync"
+version = "0.1.0"
+description = "Corporate registry sync for SEC EDGAR companyfacts and UK Companies House"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "httpx>=0.29",
+    "platform",
+    "psycopg>=3.3.10",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0",
+    "structlog>=26.1",
+]
+
+[tool.uv.sources]
+platform = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/registry_sync"]

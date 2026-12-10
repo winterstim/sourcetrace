@@ -1,0 +1,27 @@
+entities:
+  - source: sec_edgar
+    external_id: "0000320193"
+  - source: sec_edgar
+    external_id: "0000789019"
+  - source: sec_edgar
+    external_id: "0001652044"
+  - source: sec_edgar
+    external_id: "0001018724"
+  - source: sec_edgar
+    external_id: "0001045810"
+  - source: companies_house
+    external_id: "00102498"
+  - source: companies_house
+    external_id: "00041424"
+  - source: companies_house
+    external_id: "04366849"
+  - source: companies_house
+    external_id: "00445790"
+  - source: companies_house
+    external_id: "03888792"
+
+xbrl_concepts:
+  - Revenues
+  - Assets
+  - NetIncomeLoss
+  - EntityCommonStockSharesOutstanding
