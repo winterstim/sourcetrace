@@ -1,0 +1,35 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<p><a href="{{ prefix }}index.html">Back to overview</a></p>
+<h1>{{ title }}</h1>
+<div class="viewer">
+  <div class="pages">
+  {% for page in pages %}
+    <figure class="page" id="page-{{ page.num }}">
+      <div class="frame">
+        <img src="{{ prefix }}{{ page.image }}" width="{{ page.width }}" height="{{ page.height }}" alt="Page {{ page.num }}">
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+        {% for rect in page.rects %}
+          <rect id="{{ rect.id }}" x="{{ rect.x }}" y="{{ rect.y }}" width="{{ rect.width }}" height="{{ rect.height }}"/>
+        {% endfor %}
+        </svg>
+      </div>
+      <figcaption>Page {{ page.num }}</figcaption>
+    </figure>
+  {% endfor %}
+  </div>
+  <table class="values">
+    <thead><tr><th>Field</th><th>Value</th><th>Currency</th><th>Page</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>{% if row.linked %}<a href="#{{ row.id }}">{{ row.field_path }}</a>{% else %}{{ row.field_path }}{% endif %}</td>
+        <td>{{ row.value }}</td>
+        <td>{{ row.currency }}</td>
+        <td>{{ row.page }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

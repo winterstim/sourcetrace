@@ -1,0 +1,64 @@
+{% extends "base.html.j2" %}
+{% block content %}
+<section id="first-screen">
+  <h1>{{ sentence }}</h1>
+  <ul class="headline">
+  {% for item in headline %}
+    <li><strong>{{ item.value }}</strong> <span>{{ item.label }}</span></li>
+  {% endfor %}
+  </ul>
+  {% if hero %}
+  <figure class="page hero">
+    <a href="{{ hero.href }}">
+      <img src="{{ hero.image }}" width="{{ hero.width }}" height="{{ hero.height }}" alt="Source page">
+      <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+        <rect class="hit" x="{{ hero.rect.x }}" y="{{ hero.rect.y }}" width="{{ hero.rect.width }}" height="{{ hero.rect.height }}"/>
+      </svg>
+    </a>
+    <figcaption>{{ hero.caption }}</figcaption>
+  </figure>
+  {% endif %}
+</section>
+
+<section id="documents">
+  <h2>Documents</h2>
+  <ul>
+  {% for doc in documents %}
+    <li><a href="{{ doc.href }}">{{ doc.title }}</a> ({{ doc.value_count }} values)</li>
+  {% endfor %}
+  </ul>
+</section>
+
+<section id="benchmark">
+  <h2>Model benchmark</h2>
+  <table>
+    <thead><tr>{% for header in benchmark_headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for row in benchmark_rows %}
+      <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section id="review-queue">
+  <h2>Held back for review</h2>
+  <table>
+    <thead><tr><th>Source</th><th>Reason</th><th>Items</th></tr></thead>
+    <tbody>
+    {% for row in review_rows %}
+      <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section id="connect">
+  <h2>Connect it</h2>
+  <h3>API request</h3>
+  <pre>{{ api_request }}</pre>
+  <h3>Webhook</h3>
+  <pre>{{ webhook }}</pre>
+</section>
+<script src="assets/proof-link.js"></script>
+{% endblock %}
