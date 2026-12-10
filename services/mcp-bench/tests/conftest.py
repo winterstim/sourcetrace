@@ -1,4 +1,5 @@
 import os
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -14,7 +15,8 @@ from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
 
 DEFAULT_ADMIN_BASE = "postgres://postgres:postgres@localhost:5432/postgres"
-TEST_DB_NAME = "sourcetrace_mcp_bench_test"
+# Unique per test process so parallel suites never share a database on one server.
+TEST_DB_NAME = f"sourcetrace_mcp_bench_test_{uuid.uuid4().hex[:10]}"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GOLDEN_MANIFEST_PATH = REPO_ROOT / "fixtures" / "golden_bench" / "manifest.json"
 

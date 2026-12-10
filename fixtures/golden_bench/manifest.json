@@ -940,7 +940,11 @@
             0.803273
           ]
         }
-      }
+      },
+      "scale_fields": [
+        "total_revenue",
+        "operating_income"
+      ]
     },
     {
       "doc_id": "3e2207516a9e11214b0f04549b183f20472fe7538a51e6707ba0c49a2b410b9f",
@@ -1012,7 +1016,11 @@
             0.273077
           ]
         }
-      }
+      },
+      "scale_fields": [
+        "total_revenue",
+        "cash_equivalents"
+      ]
     }
   ]
 }

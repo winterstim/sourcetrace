@@ -20,7 +20,7 @@ from core_verify import (
     RejectedField,
     VerifiedField,
     parse_document,
-    verify_extraction,
+    verify_extraction_with_scale_guard,
 )
 from core_verify.parser import MAX_HTML_BYTES, MAX_PDF_BYTES
 from extract.config import ExtractSettings
@@ -33,7 +33,7 @@ from extract.models import (
     ReviewQueueItem,
     reason_priority,
 )
-from extract.prompts import build_extraction_batches, scale_context_for_citation
+from extract.prompts import build_extraction_batches
 from llm_adapter import (
     AdapterError,
     LLMRequest,
@@ -336,7 +336,7 @@ def extract_document(
     batch_verified: list[VerifiedField] = []
     batch_rejected: list[RejectedField] = []
     for index, messages in enumerate(batches):
-        key = f"{doc.doc_id}:{doc_type_spec.schema_version}"
+        key = f"{run_id}:{doc.doc_id}:{doc_type_spec.schema_version}"
         if len(batches) > 1:
             evidence_hash = hashlib.sha256(messages[1].content.encode("utf-8")).hexdigest()
             key += f":part:{index + 1}:{len(batches)}:{evidence_hash}"
@@ -377,41 +377,15 @@ def extract_document(
             doc_type_spec,
         )
         pages = {page.page_num: page for page in parsed_doc.pages}
-        scale_paths = {field.field_path for field in doc_type_spec.fields if field.supports_scale}
-        safe_candidates = []
-        for candidate in candidates:
-            page = pages.get(candidate.citation.page_num) if candidate.citation else None
-            context, ambiguous = (
-                scale_context_for_citation(parsed_doc, page.page_num, candidate.citation.token_ids)
-                if page is not None and candidate.citation is not None
-                else ("", False)
-            )
-            scale_citation_matches = candidate.scale_citation is not None and all(
-                f"[{token_id}]" in context for token_id in candidate.scale_citation.token_ids
-            )
-            if (
-                candidate.field_path in scale_paths
-                and candidate.status == "extracted"
-                and (
-                    ambiguous
-                    or (context and (candidate.scale_factor == 1 or not scale_citation_matches))
-                    or (candidate.scale_factor != 1 and not scale_citation_matches)
-                )
-            ):
-                schema_rejected.append(
-                    RejectedField(
-                        field_path=candidate.field_path,
-                        proposed_value=candidate.value,
-                        proposed_citation=candidate.citation,
-                        reason_code=ReasonCode.SCALE_UNVERIFIED,
-                        reason_detail=(
-                            "Scale declaration is missing, ambiguous, or outside this table"
-                        ),
-                    )
-                )
-            else:
-                safe_candidates.append(candidate)
-        report = verify_extraction(parsed_doc, safe_candidates, locale_hint=doc.locale_hint)
+        scale_paths = frozenset(
+            field.field_path for field in doc_type_spec.fields if field.supports_scale
+        )
+        report = verify_extraction_with_scale_guard(
+            parsed_doc,
+            candidates,
+            locale_hint=doc.locale_hint,
+            scale_field_paths=scale_paths,
+        )
         verified, rejected = _reconcile_outcome_fields(
             report.verified,
             [*schema_rejected, *report.rejected],
@@ -495,7 +469,7 @@ def extract_document(
                         caller_service="extract",
                         run_id=run_id,
                         idempotency_key=(
-                            f"{doc.doc_id}:{doc_type_spec.schema_version}:selection:"
+                            f"{run_id}:{doc.doc_id}:{doc_type_spec.schema_version}:selection:"
                             + hashlib.sha256(selection_text.encode()).hexdigest()
                         ),
                     )

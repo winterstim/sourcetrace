@@ -16,4 +16,4 @@ class CleanReconcileSettings(BasePlatformSettings):
 
     def staging_dir(self) -> Path:
         """Return the DuckDB staging directory under DATA_DIR."""
-        return self.data_dir / "staging" / "clean_reconcile"
+        return self.service_staging_dir("clean_reconcile")

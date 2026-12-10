@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from core_verify import (
     parse_document,
     union_bbox,
     validate_doc_id,
-    verify_extraction,
+    verify_extraction_with_scale_guard,
 )
 from mcp_bench.files import atomic_write_text
 from mcp_bench.manifest import LoadedManifest
@@ -506,10 +507,13 @@ async def _unlocked_handle_submit_extraction(
         )
 
     report = await asyncio.to_thread(
-        verify_extraction,
-        parsed,
-        fields,
-        doc.locale_hint,
+        functools.partial(
+            verify_extraction_with_scale_guard,
+            parsed,
+            fields,
+            doc.locale_hint,
+            scale_field_paths=doc.scale_fields,
+        )
     )
     snap.total_submitted_candidates += len(fields)
     snap.total_verified_candidates += len(report.verified)

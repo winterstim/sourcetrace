@@ -166,9 +166,7 @@ def _cmd_serve(args: argparse.Namespace, settings: MCPBenchSettings) -> int:
     loaded = load_manifest(manifest_path)
     allowed = frozenset({args.doc_id}) if args.doc_id else None
     max_refusals = args.max_refusals if args.max_refusals is not None else settings.max_refusals
-    cache_dir = (
-        args.cache_dir if args.cache_dir is not None else settings.data_dir / "extract" / "pages"
-    )
+    cache_dir = args.cache_dir if args.cache_dir is not None else settings.pages_cache_dir()
     session = BenchSession(
         loaded_manifest=loaded,
         allowed_doc_ids=allowed,

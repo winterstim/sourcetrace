@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from pydantic import SecretStr
 
 from sourcetrace_platform.config import BasePlatformSettings
@@ -10,10 +8,6 @@ class IngestDocsSettings(BasePlatformSettings):
 
     sec_user_agent: SecretStr = SecretStr("")
     edgar_max_rps: float = 8.0
-
-    def ingest_root(self) -> Path:
-        """Return the base directory for ingest-docs artifacts under DATA_DIR."""
-        return self.data_dir / "ingest_docs"
 
 
 def require_sec_user_agent(settings: IngestDocsSettings) -> str:

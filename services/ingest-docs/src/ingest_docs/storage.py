@@ -280,6 +280,9 @@ def store_and_persist_document(
     with get_connection("ingest_docs", settings=settings) as conn:
         existing = _find_existing_document(conn, item, doc_id)
         if existing is not None:
+            if existing.doc_id == doc_id:
+                # The data directory is not persisted between runners; restore missing files.
+                write_document_artifacts(ingest_root, item, doc_id)
             _record_run_document(
                 conn,
                 run_id=run_id,

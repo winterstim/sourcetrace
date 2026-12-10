@@ -114,7 +114,7 @@ async def _run_offline_session_async(
     session = BenchSession(
         loaded_manifest=loaded_manifest,
         allowed_doc_ids=frozenset({doc.doc_id}),
-        cache_dir=settings.data_dir / "extract" / "pages",
+        cache_dir=settings.pages_cache_dir(),
         max_refusals=settings.max_refusals,
     )
     meta = await handle_get_document(session, doc.doc_id)

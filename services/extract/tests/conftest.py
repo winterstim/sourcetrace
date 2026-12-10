@@ -1,4 +1,5 @@
 import os
+import uuid
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +17,8 @@ from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
 
 DEFAULT_ADMIN_DSN = "postgres://postgres:postgres@localhost:5432/postgres"
-TEST_DB_NAME = "sourcetrace_extract_test"
+# Unique per test process so parallel suites never share a database on one server.
+TEST_DB_NAME = f"sourcetrace_extract_test_{uuid.uuid4().hex[:10]}"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GOLDEN_MANIFEST_PATH = REPO_ROOT / "fixtures" / "golden_bench" / "manifest.json"
 

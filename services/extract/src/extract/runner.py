@@ -35,6 +35,7 @@ from llm_adapter import MissingApiKeyError
 from llm_adapter.config import ProviderName
 from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.logging import configure_logging, redact_secrets
+from sourcetrace_platform.paths import artifacts_pages_dir, pages_cache_dir
 from sourcetrace_platform.runs import RunContext, RunStatus, track_run
 
 _CANDIDATE_LIST_ADAPTER = TypeAdapter(list[FieldCandidate])
@@ -293,7 +294,7 @@ def _resolve_verify_dirs(settings: ExtractSettings | None) -> tuple[Path, Path]:
     if settings is not None:
         return settings.artifacts_pages_dir(), settings.pages_cache_dir()
     data_dir = _VerifyPathSettings().data_dir
-    return data_dir / "artifacts" / "pages", data_dir / "extract" / "pages"
+    return artifacts_pages_dir(data_dir), pages_cache_dir(data_dir)
 
 
 def verify_candidates_file(

@@ -207,6 +207,7 @@ version = "0.1.0"
 source = { editable = "services/clean-reconcile" }
 dependencies = [
     { name = "charset-normalizer" },
+    { name = "core-verify" },
     { name = "duckdb" },
     { name = "llm-adapter" },
     { name = "pandas" },
@@ -222,6 +223,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "charset-normalizer", specifier = ">=3.4" },
+    { name = "core-verify", editable = "packages/core_verify" },
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "llm-adapter", editable = "services/llm-adapter" },
     { name = "pandas", specifier = ">=3.1" },
@@ -653,6 +655,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pymupdf" },
+    { name = "pyyaml" },
     { name = "reportlab" },
     { name = "structlog" },
 ]
@@ -673,6 +676,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pymupdf", specifier = ">=2.2" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "reportlab", specifier = ">=5.1" },
     { name = "structlog", specifier = ">=26.1" },
 ]

@@ -318,7 +318,7 @@ def reconcile_rows(
                 schema=schema,
                 settings=settings,
                 run_id=run_id,
-                idempotency_key=f"{batch_id}:{row.source_row_num}",
+                idempotency_key=f"{run_id}:{batch_id}:{row.source_row_num}",
             )
             cache[row.raw_label] = resolution
             llm_calls += calls_delta

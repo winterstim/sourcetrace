@@ -8,6 +8,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+import yaml
 
 from clean_reconcile.__main__ import main
 from clean_reconcile.config import CleanReconcileSettings
@@ -69,7 +70,7 @@ def test_e2e_csv_and_double_run_idempotency(
     seeded_companies: list[tuple[int, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert len(seeded_companies) == 5
+    assert len(seeded_companies) == 10
     monkeypatch.setattr("clean_reconcile.matcher.call_structured", _fake_llm_tiebreaker)
 
     csv_path = FIXTURES_DIR / "sample.csv"
@@ -144,12 +145,60 @@ def test_e2e_csv_and_double_run_idempotency(
         assert run_cnt == (2,)
 
 
+def test_sample_ledger_loads_rows_against_watchlist_companies(
+    clean_reconcile_env: CleanReconcileSettings,
+    seeded_companies: list[tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("clean_reconcile.matcher.call_structured", _fake_llm_tiebreaker)
+    watchlist = yaml.safe_load(
+        (REPO_ROOT / "services/registry-sync/config/watchlist.yaml").read_text(encoding="utf-8")
+    )
+    watchlist_ids = {(e["source"], e["external_id"]) for e in watchlist["entities"]}
+
+    result = run_reconcile(FIXTURES_DIR / "sample.csv", "csv", settings=clean_reconcile_env)
+    assert result.loaded_rows == 6
+    assert result.quarantine_by_reason == {
+        "INVALID_AMOUNT": 1,
+        "INVALID_CURRENCY": 1,
+        "INVALID_DATE": 1,
+        "MISSING_REQUIRED_FIELD": 1,
+        "NO_REGISTRY_MATCH": 1,
+        "PARSE_ERROR": 1,
+    }
+
+    with get_connection("clean_reconcile", settings=clean_reconcile_env) as conn:
+        seeded = {
+            (str(r[0]), str(r[1]))
+            for r in conn.execute(
+                "SELECT source, external_id FROM registry_sync.companies"
+            ).fetchall()
+        }
+        loaded = conn.execute(
+            """
+            SELECT c.legal_name, COUNT(*)
+            FROM clean_reconcile.loaded_records AS lr
+            JOIN registry_sync.companies AS c ON c.id = lr.matched_company_id
+            WHERE lr.batch_id = %s
+            GROUP BY c.legal_name
+            """,
+            (result.batch_id,),
+        ).fetchall()
+    assert seeded == watchlist_ids
+    assert dict(loaded) == {
+        "Apple Inc.": 2,
+        "Tesco PLC": 1,
+        "Microsoft Corporation": 2,
+        "Alphabet Inc.": 1,
+    }
+
+
 def test_e2e_json_fixture(
     clean_reconcile_env: CleanReconcileSettings,
     seeded_companies: list[tuple[int, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert len(seeded_companies) == 5
+    assert len(seeded_companies) == 10
     monkeypatch.setattr("clean_reconcile.matcher.call_structured", _fake_llm_tiebreaker)
 
     result = run_reconcile(FIXTURES_DIR / "sample.json", "json", settings=clean_reconcile_env)
@@ -190,7 +239,7 @@ def test_e2e_all_rows_quarantined_marks_partial(
     seeded_companies: list[tuple[int, str, str]],
     tmp_path: Path,
 ) -> None:
-    assert len(seeded_companies) == 5
+    assert len(seeded_companies) == 10
     csv_path = tmp_path / "all_quarantined.csv"
     csv_path.write_text(
         "\n".join(
@@ -229,7 +278,7 @@ def test_runner_releases_db_connection_before_llm_reconciliation(
     seeded_companies: list[tuple[int, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert len(seeded_companies) == 5
+    assert len(seeded_companies) == 10
     active_db_connections = 0
     observed_during_llm: list[int] = []
 
@@ -278,7 +327,7 @@ def test_simulated_dropped_row_rolls_back_and_records_failed_batch(
     seeded_companies: list[tuple[int, str, str]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert len(seeded_companies) == 5
+    assert len(seeded_companies) == 10
     monkeypatch.setattr("clean_reconcile.matcher.call_structured", _fake_llm_tiebreaker)
 
     base_schema = get_schema("company_ledger")
@@ -493,7 +542,7 @@ def test_cli_run_and_failure_exit_codes(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert clean_reconcile_env is not None
-    assert len(seeded_companies) == 5
+    assert len(seeded_companies) == 10
     monkeypatch.setattr("clean_reconcile.matcher.call_structured", _fake_llm_tiebreaker)
 
     rc = main(["run", "--input", str(FIXTURES_DIR / "sample.csv"), "--format", "csv"])

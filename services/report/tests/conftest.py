@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +20,8 @@ from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
 
 DEFAULT_ADMIN_DSN = "postgres://postgres:postgres@localhost:5432/postgres"
-TEST_DB_NAME = "sourcetrace_report_test"
+# Unique per test process so parallel suites never share a database on one server.
+TEST_DB_NAME = f"sourcetrace_report_test_{uuid.uuid4().hex[:10]}"
 UPSTREAM_TABLES = (
     "extract.review_queue",
     "extract.citations",

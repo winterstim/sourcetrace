@@ -23,4 +23,4 @@ class ReportSettings(BasePlatformSettings):
         """Return the directory holding rendered page PNGs."""
         if self.pages_dir is not None:
             return self.pages_dir
-        return self.data_dir / "artifacts" / "pages"
+        return self.artifacts_pages_dir()

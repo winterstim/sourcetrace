@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import psycopg
 from psycopg import sql
@@ -309,6 +309,19 @@ def _serialize_normalized_value(field: VerifiedField) -> str:
     return json.dumps(field.value_normalized, allow_nan=False)
 
 
+def _citation_id(outcome: DocumentExtractionOutcome, field: VerifiedField) -> UUID:
+    identity = "|".join(
+        (
+            outcome.doc_id,
+            outcome.schema_version,
+            field.field_path,
+            str(field.page_num),
+            ",".join(field.token_ids),
+        )
+    )
+    return uuid5(NAMESPACE_URL, f"sourcetrace:citation:{identity}")
+
+
 def _upsert_verified_and_citations(
     conn: psycopg.Connection[Any],
     *,
@@ -334,7 +347,26 @@ def _upsert_verified_and_citations(
                 value_normalized = EXCLUDED.value_normalized,
                 value_type = EXCLUDED.value_type,
                 currency = EXCLUDED.currency,
-                verified_at = EXCLUDED.verified_at
+                verified_at = CASE
+                    WHEN extract.verified_extractions.doc_type = EXCLUDED.doc_type
+                     AND extract.verified_extractions.value_raw = EXCLUDED.value_raw
+                     AND extract.verified_extractions.value_normalized = EXCLUDED.value_normalized
+                     AND extract.verified_extractions.value_type = EXCLUDED.value_type
+                     AND extract.verified_extractions.currency IS NOT DISTINCT FROM
+                         EXCLUDED.currency
+                     AND EXISTS (
+                        SELECT 1 FROM extract.citations AS c
+                        WHERE c.extraction_id = extract.verified_extractions.extraction_id
+                          AND c.page_num = %s
+                          AND c.bbox_norm = %s::real[]
+                          AND c.token_ids = %s::text[]
+                          AND c.source_quote = %s
+                          AND c.match_method = %s
+                          AND c.match_score = %s::real
+                     )
+                    THEN extract.verified_extractions.verified_at
+                    ELSE EXCLUDED.verified_at
+                END
             RETURNING extraction_id
             """,
             (
@@ -349,6 +381,12 @@ def _upsert_verified_and_citations(
                 field.value_type,
                 currency_code,
                 outcome.finished_at,
+                field.page_num,
+                list(field.bbox_norm),
+                list(field.token_ids),
+                field.source_quote,
+                field.match_method,
+                field.match_score,
             ),
         ).fetchone()
         if row is None:
@@ -370,7 +408,7 @@ def _upsert_verified_and_citations(
             VALUES (%s, %s, %s, %s, %s::real[], %s::text[], %s, %s, %s)
             """,
             (
-                uuid4(),
+                _citation_id(outcome, field),
                 extraction_id,
                 outcome.doc_id,
                 field.page_num,

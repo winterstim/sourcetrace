@@ -45,7 +45,7 @@ known-first-party = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "services"]
+testpaths = ["packages", "services", "tests"]
 addopts = "-ra"
 
 [tool.mypy]

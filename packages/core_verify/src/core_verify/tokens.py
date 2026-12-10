@@ -160,7 +160,11 @@ class _CacheSettings(BaseSettings):
 
 
 def default_cache_dir() -> Path:
-    """Return the default compressed page-token cache directory under DATA_DIR."""
+    """Return the default compressed page-token cache directory under DATA_DIR.
+
+    core_verify stays free of the platform package, so this mirrors
+    ``sourcetrace_platform.paths.pages_cache_dir``; a platform test keeps them equal.
+    """
     env_dir = os.getenv("DATA_DIR")
     if env_dir:
         return Path(env_dir) / "extract" / "pages"

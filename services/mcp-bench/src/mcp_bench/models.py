@@ -53,6 +53,7 @@ class ManifestDocument(BaseModel):
     locale_hint: str = "en_US"
     ground_truth_path: str | None = None
     expected_fields: dict[str, ExpectedFieldSpec] = Field(default_factory=dict)
+    scale_fields: list[str] = Field(default_factory=list)
 
     @field_validator("doc_id")
     @classmethod

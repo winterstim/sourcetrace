@@ -26,21 +26,9 @@ class ExtractSettings(BasePlatformSettings):
     muse_base_url: str = "https://api.meta.ai/v1"
     muse_model: str = ""
 
-    def ingest_root(self) -> Path:
-        """Return the base directory for upstream ingested documents and manifests."""
-        return self.data_dir / "ingest_docs"
-
     def default_manifest_path(self) -> Path:
         """Return the default latest manifest path emitted by ingest-docs."""
         return self.ingest_root() / "manifests" / "latest.manifest.json"
-
-    def pages_cache_dir(self) -> Path:
-        """Return the compressed page-token JSON cache directory."""
-        return self.data_dir / "extract" / "pages"
-
-    def artifacts_pages_dir(self) -> Path:
-        """Return the rendered upright page PNG directory."""
-        return self.data_dir / "artifacts" / "pages"
 
     def to_llm_adapter_settings(self) -> LLMAdapterSettings:
         """Build LLMAdapterSettings derived from these extraction settings."""

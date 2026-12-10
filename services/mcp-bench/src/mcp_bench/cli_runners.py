@@ -898,7 +898,7 @@ def execute_claude_doc(
     default_model: str = "claude-sonnet",
 ) -> DriverExecutionResult:
     """Execute a document extraction via isolated Claude Code CLI."""
-    cache_dir = settings.data_dir / "extract" / "pages"
+    cache_dir = settings.pages_cache_dir()
 
     def _build(
         root_path: Path,
@@ -950,7 +950,7 @@ def execute_codex_doc(
         raise HarnessPreflightError(
             "Live Codex execution is disabled: MCP-only isolation is unavailable"
         )
-    cache_dir = settings.data_dir / "extract" / "pages"
+    cache_dir = settings.pages_cache_dir()
 
     def _build(
         root_path: Path,
@@ -998,7 +998,7 @@ def execute_gemini_doc(
     default_model: str = "gemini-2.5-pro",
 ) -> DriverExecutionResult:
     """Execute a document extraction via isolated Gemini CLI."""
-    cache_dir = settings.data_dir / "extract" / "pages"
+    cache_dir = settings.pages_cache_dir()
 
     def _build(
         root_path: Path,

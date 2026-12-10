@@ -1,4 +1,5 @@
 import os
+import uuid
 from collections.abc import Iterator
 from urllib.parse import urlsplit, urlunsplit
 
@@ -38,6 +39,8 @@ def _derive_test_database_urls() -> tuple[str, str, str]:
                 f"Refusing to run destructive tests against live database {live_db!r}"
             )
 
+    # Unique per test process so parallel suites never share a database on one server.
+    test_db_name = f"{test_db_name.removesuffix('_test')}_{uuid.uuid4().hex[:10]}_test"
     test_dsn = urlunsplit(parts._replace(path=f"/{test_db_name}"))
     admin_dsn = raw_admin_url or urlunsplit(parts._replace(path="/postgres"))
     return test_dsn, admin_dsn, test_db_name

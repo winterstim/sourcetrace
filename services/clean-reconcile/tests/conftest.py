@@ -1,4 +1,5 @@
 import os
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,7 +17,8 @@ from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
 
 DEFAULT_ADMIN_DSN = "postgres://postgres:postgres@localhost:5432/postgres"
-TEST_DB_NAME = "sourcetrace_clean_reconcile_test"
+# Unique per test process so parallel suites never share a database on one server.
+TEST_DB_NAME = f"sourcetrace_clean_reconcile_test_{uuid.uuid4().hex[:10]}"
 
 
 def _derive_test_dsns() -> tuple[str, str]:
@@ -103,25 +105,16 @@ def clean_reconcile_env(
 @pytest.fixture
 def seeded_companies(clean_reconcile_env: CleanReconcileSettings) -> list[tuple[int, str, str]]:
     companies = [
-        (1, "sec_edgar", "0001000001", "Northwind Trading Inc.", "northwind trading", "US"),
-        (2, "companies_house", "UK00000002", "Acme Logistics Ltd", "acme logistics", "UK"),
-        (3, "sec_edgar", "0001000003", "Beacon Health Systems LLC", "beacon health systems", "US"),
-        (
-            4,
-            "sec_edgar",
-            "0001000004",
-            "Pinnacle Cloud Systems Inc.",
-            "pinnacle cloud systems",
-            "US",
-        ),
-        (
-            5,
-            "companies_house",
-            "UK00000005",
-            "Pinnacle Cloud Holdings Ltd",
-            "pinnacle cloud holdings",
-            "UK",
-        ),
+        (1, "sec_edgar", "0000320193", "Apple Inc.", "apple", "US"),
+        (2, "sec_edgar", "0000789019", "Microsoft Corporation", "microsoft", "US"),
+        (3, "sec_edgar", "0001652044", "Alphabet Inc.", "alphabet", "US"),
+        (4, "sec_edgar", "0001018724", "Amazon.com, Inc.", "amazon com", "US"),
+        (5, "sec_edgar", "0001045810", "NVIDIA Corporation", "nvidia", "US"),
+        (6, "companies_house", "00102498", "BP P.L.C.", "bp", "UK"),
+        (7, "companies_house", "00041424", "Unilever PLC", "unilever", "UK"),
+        (8, "companies_house", "04366849", "Shell plc", "shell", "UK"),
+        (9, "companies_house", "00445790", "Tesco PLC", "tesco", "UK"),
+        (10, "companies_house", "03888792", "GSK plc", "gsk", "UK"),
     ]
     seed_run_id = uuid4()
     now = datetime.now(UTC)

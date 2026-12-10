@@ -2,9 +2,11 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from ingest_docs.runner import run_ingest
 from ingest_docs.sources import cli_source_choices
+from ingest_docs.watchlist import load_watchlist_ciks
 
 
 def _parse_ciks(raw_ciks: Sequence[str]) -> tuple[str, ...]:
@@ -36,6 +38,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="SEC CIK identifiers (space or comma separated)",
     )
     run_parser.add_argument(
+        "--watchlist",
+        type=Path,
+        default=None,
+        help="Registry watchlist YAML; its sec_edgar entities are added to the CIK list",
+    )
+    run_parser.add_argument(
         "--synthetic-count",
         type=int,
         default=5,
@@ -55,10 +63,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "run":
+        ciks = _parse_ciks(args.ciks)
+        if args.watchlist is not None:
+            try:
+                watchlist_ciks = load_watchlist_ciks(args.watchlist)
+            except (OSError, ValueError) as exc:
+                parser.error(f"cannot read watchlist: {exc}")
+            ciks = tuple(dict.fromkeys((*ciks, *watchlist_ciks)))
         result = run_ingest(
             args.source,
             seed=args.seed,
-            ciks=_parse_ciks(args.ciks),
+            ciks=ciks,
             synthetic_count=args.synthetic_count,
             dry_run=args.dry_run,
         )

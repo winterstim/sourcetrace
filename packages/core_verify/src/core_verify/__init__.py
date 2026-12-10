@@ -27,7 +27,7 @@ from core_verify.tokens import (
     union_bbox,
     write_cached_document,
 )
-from core_verify.verifier import verify_extraction
+from core_verify.verifier import verify_extraction, verify_extraction_with_scale_guard
 
 __all__ = [
     "BBoxNorm",
@@ -53,5 +53,6 @@ __all__ = [
     "union_bbox",
     "validate_doc_id",
     "verify_extraction",
+    "verify_extraction_with_scale_guard",
     "write_cached_document",
 ]

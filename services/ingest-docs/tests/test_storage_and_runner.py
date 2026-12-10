@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,6 +23,7 @@ from ingest_docs.storage import (
     quarantine_payload,
     validate_document_bytes,
 )
+from ingest_docs.watchlist import load_watchlist_ciks
 from sourcetrace_platform.db import get_connection
 
 
@@ -755,3 +757,99 @@ def test_within_run_duplicate_doc_id_deduplicated_in_dry_and_live_runs(
             (live.run_id,),
         ).fetchall()
         assert run_doc_cnt == [("inserted",)]
+
+
+_REPO_WATCHLIST = (
+    Path(__file__).resolve().parents[3] / "services/registry-sync/config/watchlist.yaml"
+)
+
+
+def test_dedup_rerun_restores_artifacts_missing_from_a_fresh_data_dir(
+    clean_ingest_env: IngestDocsSettings,
+) -> None:
+    r1 = run_ingest("synthetic", seed=42, synthetic_count=2, settings=clean_ingest_env)
+    assert r1.docs_ingested == 2
+    ingest_root = clean_ingest_env.ingest_root()
+    shutil.rmtree(clean_ingest_env.data_dir)
+    assert not ingest_root.exists()
+
+    r2 = run_ingest("synthetic", seed=42, synthetic_count=2, settings=clean_ingest_env)
+    assert r2.docs_ingested == 0
+    assert r2.docs_skipped_duplicate == 2
+    for doc in r2.manifest.documents:
+        assert compute_sha256((ingest_root / doc.file_path).read_bytes()) == doc.doc_id
+        assert doc.ground_truth_path is not None
+        assert (ingest_root / doc.ground_truth_path).is_file()
+
+
+def test_load_watchlist_ciks_reads_only_sec_entities(tmp_path: Path) -> None:
+    path = tmp_path / "watchlist.yaml"
+    path.write_text(
+        "entities:\n"
+        "  - {source: sec_edgar, external_id: '0000320193'}\n"
+        "  - {source: companies_house, external_id: '00102498'}\n"
+        "  - {source: sec_edgar, external_id: 789019}\n"
+        "  - {source: sec_edgar, external_id: '0000320193'}\n",
+        encoding="utf-8",
+    )
+    assert load_watchlist_ciks(path) == ("0000320193", "789019")
+    assert len(load_watchlist_ciks(_REPO_WATCHLIST)) == 5
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("- just a list\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="mapping"):
+        load_watchlist_ciks(bad)
+
+
+@respx.mock
+def test_cli_watchlist_option_fetches_every_watchlist_cik(
+    clean_ingest_env: IngestDocsSettings,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    del clean_ingest_env
+    path = tmp_path / "watchlist.yaml"
+    path.write_text(
+        "entities:\n"
+        "  - {source: sec_edgar, external_id: '0000320193'}\n"
+        "  - {source: sec_edgar, external_id: '0000789019'}\n"
+        "  - {source: companies_house, external_id: '00102498'}\n",
+        encoding="utf-8",
+    )
+    empty = {"filings": {"recent": {}}}
+    first = respx.get("https://data.sec.gov/submissions/CIK0000320193.json").mock(
+        return_value=httpx.Response(200, json=empty)
+    )
+    second = respx.get("https://data.sec.gov/submissions/CIK0000789019.json").mock(
+        return_value=httpx.Response(200, json=empty)
+    )
+    extra = respx.get("https://data.sec.gov/submissions/CIK0001045810.json").mock(
+        return_value=httpx.Response(200, json=empty)
+    )
+
+    exit_code = main(
+        [
+            "run",
+            "--source",
+            "edgar",
+            "--ciks",
+            "0001045810",
+            "--watchlist",
+            str(path),
+        ]
+    )
+
+    assert exit_code in (0, 1)  # no filings in the mocked submissions
+    assert first.call_count == 1
+    assert second.call_count == 1
+    assert extra.call_count == 1
+    assert json.loads(capsys.readouterr().out)["edgar_requests_total"] == 3
+
+
+def test_cli_watchlist_missing_file_is_a_usage_error(
+    clean_ingest_env: IngestDocsSettings, tmp_path: Path
+) -> None:
+    del clean_ingest_env
+    with pytest.raises(SystemExit) as excinfo:
+        main(["run", "--source", "edgar", "--watchlist", str(tmp_path / "missing.yaml")])
+    assert excinfo.value.code == 2

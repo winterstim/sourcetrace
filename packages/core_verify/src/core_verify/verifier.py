@@ -1,9 +1,9 @@
-import math
 import re
 import unicodedata
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Literal
 
 from rapidfuzz import fuzz
@@ -22,6 +22,22 @@ from core_verify.models import (
     VerificationReport,
     VerifiedField,
 )
+from core_verify.normalize import (
+    _CONTEXT_ONLY_ISO_CODES,
+    _CURRENCY_SYMBOL_CLASS,
+    _GLUED_PREFIX_RE,
+    _GLUED_SUFFIX_RE,
+    _ISO_CURRENCY_CODES,
+    _SPACED_NUMERIC_PREFIX_RE,
+    _STANDALONE_ISO_CODES,
+    _SYMBOL_CURRENCY_MAP,
+    _UPPER_ISO_TOKEN_RE,
+    normalize_display_text,
+    parse_date_with_ambiguity,
+    parse_decimal_value,
+    to_minor_units,
+)
+from core_verify.scale import apply_scale_guard
 from core_verify.tokens import DEFAULT_PADDED_BOX_EPS, tokens_in_padded_box, union_bbox
 
 _VALID_STATUSES = frozenset({"extracted", "refused"})
@@ -29,87 +45,6 @@ _LOW_OCR_CONFIDENCE = 60.0
 _FUZZY_MIN_SCORE = 90.0
 _LOW_CONF_QUOTE_FLOOR = 50.0
 
-_SYMBOL_CURRENCY_MAP: dict[str, frozenset[str]] = {
-    "€": frozenset({"EUR"}),
-    "£": frozenset({"GBP"}),
-    "¥": frozenset({"JPY", "CNY"}),
-    "₹": frozenset({"INR"}),
-    "$": frozenset({"USD", "CAD", "AUD", "NZD", "SGD", "HKD", "MXN"}),
-}
-_CURRENCY_SYMBOL_CLASS = "".join(re.escape(sym) for sym in _SYMBOL_CURRENCY_MAP)
-_CURRENCY_SYMBOLS_PATTERN = rf"[{_CURRENCY_SYMBOL_CLASS}]"
-
-_ISO_CURRENCY_CODES = frozenset(
-    {
-        "USD",
-        "EUR",
-        "GBP",
-        "JPY",
-        "CAD",
-        "AUD",
-        "CHF",
-        "INR",
-        "CNY",
-        "NZD",
-        "SGD",
-        "HKD",
-        "MXN",
-        "SEK",
-        "NOK",
-        "DKK",
-        "PLN",
-        "ZAR",
-        "BRL",
-        "KRW",
-        "TWD",
-        "THB",
-        "MYR",
-        "IDR",
-        "PHP",
-        "CZK",
-        "HUF",
-        "ILS",
-        "AED",
-        "SAR",
-        "QAR",
-        "KWD",
-        "BHD",
-        "OMR",
-        "CLP",
-        "COP",
-        "PEN",
-        "ARS",
-        "UYU",
-        "RON",
-        "BGN",
-        "ISK",
-        "TRY",
-        "RUB",
-        "UAH",
-        "EGP",
-        "NGN",
-        "KES",
-    }
-)
-_CONTEXT_ONLY_ISO_CODES = frozenset({"ALL", "TRY", "TOP", "BAM", "CUP", "NAD", "ERN", "MDL", "SOS"})
-_STANDALONE_ISO_CODES = _ISO_CURRENCY_CODES - _CONTEXT_ONLY_ISO_CODES
-
-_STANDALONE_CODES_PATTERN = "|".join(sorted(_STANDALONE_ISO_CODES))
-_CONTEXT_CODES_PATTERN = "|".join(sorted(_CONTEXT_ONLY_ISO_CODES))
-_CURRENCY_CODE_GROUP = rf"(?:(?i:{_STANDALONE_CODES_PATTERN})|{_CONTEXT_CODES_PATTERN})"
-_CURRENCY_PAREN_PREFIX_RE = re.compile(rf"^{_CURRENCY_SYMBOLS_PATTERN}\s*\(.*\)$")
-_CURRENCY_PREFIX_RE = re.compile(
-    rf"^(?:{_CURRENCY_CODE_GROUP}(?=\s|[0-9+\-(.])|{_CURRENCY_SYMBOLS_PATTERN})"
-)
-_CURRENCY_SUFFIX_RE = re.compile(
-    rf"(?:(?:(?<=\s)|(?<=[0-9.)])){_CURRENCY_CODE_GROUP}|{_CURRENCY_SYMBOLS_PATTERN})$"
-)
-_GLUED_PREFIX_RE = re.compile(rf"(?:^|[\s(+\-])({_CURRENCY_CODE_GROUP})(?=[0-9+\-(.])")
-_GLUED_SUFFIX_RE = re.compile(rf"(?<=[0-9.)])({_CURRENCY_CODE_GROUP})(?=$|[\s),.])")
-_SPACED_NUMERIC_PREFIX_RE = re.compile(
-    rf"(?:^|[\s(+\-])({_CURRENCY_CODE_GROUP})\s+(?=[+\-(]?\d|\.\d)"
-)
-_UPPER_ISO_TOKEN_RE = re.compile(r"\b([A-Z]{3})\b")
 
 _SCALE_ALPHA_KEYWORDS: dict[int, frozenset[str]] = {
     10: frozenset({"ten", "tens"}),
@@ -119,41 +54,6 @@ _SCALE_ALPHA_KEYWORDS: dict[int, frozenset[str]] = {
     1_000_000_000: frozenset({"billion", "billions", "bn", "b"}),
 }
 _THOUSAND_ZERO_HEADER_RE = re.compile(rf"(?:^|[\s(/'{_CURRENCY_SYMBOL_CLASS}])000s?(?:$|[\s)/])")
-
-_MONTH_NAMES: dict[str, int] = {
-    "jan": 1,
-    "january": 1,
-    "feb": 2,
-    "february": 2,
-    "mar": 3,
-    "march": 3,
-    "apr": 4,
-    "april": 4,
-    "may": 5,
-    "jun": 6,
-    "june": 6,
-    "jul": 7,
-    "july": 7,
-    "aug": 8,
-    "august": 8,
-    "sep": 9,
-    "sept": 9,
-    "september": 9,
-    "oct": 10,
-    "october": 10,
-    "nov": 11,
-    "november": 11,
-    "dec": 12,
-    "december": 12,
-}
-
-_MDY_LOCALES = frozenset({"en_us", "mdy", "us"})
-_DMY_LOCALES = frozenset(
-    {"en_gb", "en_au", "en_nz", "en_ie", "eu", "uk", "dmy", "fr", "fr_fr", "fr_be", "fr_ch"}
-)
-_EU_LANG_CODES = ("de", "es", "it", "nl", "pt", "fr")
-_EU_NUMBER_PREFIXES = tuple(f"{code}_" for code in _EU_LANG_CODES)
-_EU_DATE_PREFIXES = ("de_", "es_", "it_", "nl_", "pt_")
 
 
 @dataclass(slots=True)
@@ -167,18 +67,6 @@ class _ValidatedCandidate:
 def _normalize_text(text: str) -> str:
     nfkc = unicodedata.normalize("NFKC", text)
     return " ".join(nfkc.split()).casefold()
-
-
-def _normalize_display_text(text: str) -> str:
-    nfkc = unicodedata.normalize("NFKC", text)
-    return " ".join(nfkc.split())
-
-
-def _normalize_locale(locale_hint: str | None) -> str | None:
-    if not locale_hint:
-        return None
-    norm = locale_hint.strip().lower().replace("-", "_")
-    return norm or None
 
 
 def _digits_only(text: str) -> list[str]:
@@ -196,112 +84,6 @@ def _strip_ws(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def _is_eu_number_locale(locale_hint: str | None) -> bool:
-    norm = _normalize_locale(locale_hint)
-    if norm is None:
-        return False
-    return norm == "eu" or norm in _EU_LANG_CODES or norm.startswith(_EU_NUMBER_PREFIXES)
-
-
-def _locale_date_order(locale_hint: str | None) -> str | None:
-    norm = _normalize_locale(locale_hint)
-    if norm is None:
-        return None
-    if norm in _MDY_LOCALES:
-        return "MDY"
-    if norm in _DMY_LOCALES or norm in _EU_LANG_CODES or norm.startswith(_EU_DATE_PREFIXES):
-        return "DMY"
-    return None
-
-
-def _strip_leading_sign(s: str, is_negative: bool, sign_seen: bool) -> tuple[str, bool, bool, bool]:
-    if s.startswith("-"):
-        if sign_seen or is_negative:
-            return s, is_negative, sign_seen, False
-        return s[1:].strip(), True, True, True
-    if s.startswith("+"):
-        if sign_seen or is_negative:
-            return s, is_negative, sign_seen, False
-        return s[1:].strip(), is_negative, True, True
-    return s, is_negative, sign_seen, True
-
-
-def _parse_decimal_value(
-    raw: str | float | int | Decimal,
-    locale_hint: str | None = None,
-) -> Decimal | None:
-    if isinstance(raw, bool):
-        return None
-    if isinstance(raw, Decimal):
-        return raw if raw.is_finite() else None
-    if isinstance(raw, int):
-        return Decimal(raw)
-    if isinstance(raw, float):
-        if not math.isfinite(raw):
-            return None
-        return Decimal(str(raw))
-
-    s = unicodedata.normalize("NFKC", raw).strip()
-    if not s:
-        return None
-    s = s.replace("\u2212", "-")
-
-    is_negative = False
-    sign_seen = False
-
-    if s.startswith("(") and s.endswith(")"):
-        is_negative = True
-        sign_seen = True
-        s = s[1:-1].strip()
-    elif _CURRENCY_PAREN_PREFIX_RE.match(s):
-        is_negative = True
-        sign_seen = True
-        s = s[0] + s[1:].strip()[1:-1].strip()
-
-    s, is_negative, sign_seen, ok = _strip_leading_sign(s, is_negative, sign_seen)
-    if not ok:
-        return None
-
-    s = _CURRENCY_PREFIX_RE.sub("", s).strip()
-    s = _CURRENCY_SUFFIX_RE.sub("", s).strip()
-
-    if s.startswith("(") and s.endswith(")"):
-        if sign_seen or is_negative:
-            return None
-        is_negative = True
-        sign_seen = True
-        s = s[1:-1].strip()
-        s = _CURRENCY_PREFIX_RE.sub("", s).strip()
-        s = _CURRENCY_SUFFIX_RE.sub("", s).strip()
-
-    s, is_negative, sign_seen, ok = _strip_leading_sign(s, is_negative, sign_seen)
-    if not ok:
-        return None
-
-    s = s.replace(" ", "")
-    if _is_eu_number_locale(locale_hint):
-        if re.fullmatch(r"\d{1,3}(?:\.\d{3})*,\d+", s) or re.fullmatch(r"\d+,\d+", s):
-            s = s.replace(".", "").replace(",", ".")
-        elif re.fullmatch(r"[1-9]\d{0,2}(?:\.\d{3})+", s):
-            s = s.replace(".", "")
-
-    if "," in s:
-        if not re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", s):
-            return None
-        s = s.replace(",", "")
-
-    if not re.fullmatch(r"(?:\d+(?:\.\d+)?|\.\d+)", s):
-        return None
-
-    try:
-        dec = Decimal(s)
-    except InvalidOperation:
-        return None
-    if not dec.is_finite():
-        return None
-    return -dec if is_negative else dec
-
-
 def _extract_token_decimal(
     cited_tokens: list[PageToken],
     locale_hint: str | None,
@@ -314,11 +96,11 @@ def _extract_token_decimal(
         joined_spaced.rstrip(",;:"),
         joined_compact.rstrip(",;:"),
     ):
-        parsed = _parse_decimal_value(candidate_str, locale_hint=locale_hint)
+        parsed = parse_decimal_value(candidate_str, locale_hint=locale_hint)
         if parsed is not None:
             return parsed
         if candidate_str.endswith("."):
-            parsed = _parse_decimal_value(candidate_str[:-1], locale_hint=locale_hint)
+            parsed = parse_decimal_value(candidate_str[:-1], locale_hint=locale_hint)
             if parsed is not None:
                 return parsed
     return None
@@ -349,74 +131,6 @@ def _has_conflicting_currency(
             found_codes.add(tok)
 
     return any(found != code for found in found_codes)
-
-
-def _safe_date(year: int, month: int, day: int) -> date | None:
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return None
-
-
-def _parse_date_with_ambiguity(
-    raw: str,
-    locale_hint: str | None,
-) -> tuple[date | None, bool]:
-    s = _normalize_display_text(raw).strip().rstrip(",;.")
-    if not s:
-        return None, False
-
-    iso_match = re.fullmatch(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})", s)
-    if iso_match:
-        y, m, d = int(iso_match.group(1)), int(iso_match.group(2)), int(iso_match.group(3))
-        return _safe_date(y, m, d), False
-
-    dmy_name = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?[\s\-./]+([A-Za-z]+)[\s,\-./]+(\d{4})", s)
-    if dmy_name:
-        day = int(dmy_name.group(1))
-        month = _MONTH_NAMES.get(dmy_name.group(2).lower())
-        year = int(dmy_name.group(3))
-        if month is not None:
-            return _safe_date(year, month, day), False
-
-    mdy_name = re.fullmatch(r"([A-Za-z]+)[.\s\-/]+(\d{1,2})(?:st|nd|rd|th)?[\s,.\-/]+(\d{4})", s)
-    if mdy_name:
-        month = _MONTH_NAMES.get(mdy_name.group(1).lower())
-        day = int(mdy_name.group(2))
-        year = int(mdy_name.group(3))
-        if month is not None:
-            return _safe_date(year, month, day), False
-
-    ymd_name = re.fullmatch(r"(\d{4})[\s\-./]+([A-Za-z]+)[\s\-./]+(\d{1,2})", s)
-    if ymd_name:
-        year = int(ymd_name.group(1))
-        month = _MONTH_NAMES.get(ymd_name.group(2).lower())
-        day = int(ymd_name.group(3))
-        if month is not None:
-            return _safe_date(year, month, day), False
-
-    num_match = re.fullmatch(r"(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})", s)
-    if num_match:
-        a = int(num_match.group(1))
-        b = int(num_match.group(2))
-        y = int(num_match.group(3))
-
-        if 1 <= a <= 12 and 1 <= b <= 12:
-            if a == b:
-                return _safe_date(y, a, b), False
-            order = _locale_date_order(locale_hint)
-            if order == "MDY":
-                return _safe_date(y, a, b), False
-            if order == "DMY":
-                return _safe_date(y, b, a), False
-            return None, True
-
-        if a > 12 and 1 <= b <= 12:
-            return _safe_date(y, b, a), False
-        if b > 12 and 1 <= a <= 12:
-            return _safe_date(y, a, b), False
-
-    return None, False
 
 
 def _resolve_tokens(
@@ -671,7 +385,7 @@ def _validate_candidate(
 
     cand_dec: Decimal | None = None
     if candidate.value_type in ("number", "currency"):
-        cand_dec = _parse_decimal_value(candidate.value, locale_hint=locale_hint)
+        cand_dec = parse_decimal_value(candidate.value, locale_hint=locale_hint)
         if cand_dec is None:
             return _reject(
                 candidate,
@@ -688,7 +402,7 @@ def _validate_candidate(
                 ReasonCode.SCHEMA_INVALID,
                 "Date candidate value must be a string",
             )
-        cand_date, cand_date_ambig = _parse_date_with_ambiguity(candidate.value, locale_hint)
+        cand_date, cand_date_ambig = parse_date_with_ambiguity(candidate.value, locale_hint)
         if cand_date is None and not cand_date_ambig:
             return _reject(
                 candidate,
@@ -725,7 +439,7 @@ def _verify_numeric_candidate(
             f"Numeric value {cand_dec} does not match cited tokens {cited_raw!r}",
         )
 
-    quote_dec = _parse_decimal_value(citation.source_quote, locale_hint=locale_hint)
+    quote_dec = parse_decimal_value(citation.source_quote, locale_hint=locale_hint)
     if quote_dec is not None and quote_dec != cand_dec:
         return _reject(
             candidate,
@@ -747,7 +461,8 @@ def _verify_numeric_candidate(
         return scale_rejection
 
     scaled_val = cand_dec * Decimal(candidate.scale_factor)
-    minor_units = int((scaled_val * Decimal(100)).to_integral_value())
+    minor_units = to_minor_units(scaled_val)
+    assert minor_units is not None
     match_method: Literal["exact", "normalized"] = (
         "exact" if value_raw.strip() == cited_raw.strip() else "normalized"
     )
@@ -784,9 +499,9 @@ def _verify_date_candidate(
     cited_compact = "".join(t.text for t in cited_tokens)
     value_raw = str(candidate.value)
 
-    tok_date, tok_ambig = _parse_date_with_ambiguity(cited_raw, locale_hint)
+    tok_date, tok_ambig = parse_date_with_ambiguity(cited_raw, locale_hint)
     if tok_date is None and not tok_ambig and cited_compact != cited_raw:
-        tok_date, tok_ambig = _parse_date_with_ambiguity(cited_compact, locale_hint)
+        tok_date, tok_ambig = parse_date_with_ambiguity(cited_compact, locale_hint)
 
     if tok_ambig or cand_date_ambig:
         return _reject(
@@ -833,7 +548,7 @@ def _verify_string_candidate(
     norm_cand_compact = _strip_ws(norm_cand)
     norm_cited = _normalize_text(cited_raw)
     norm_cited_compact = _strip_ws(_normalize_text(cited_compact_raw))
-    display_norm_cand = _normalize_display_text(value_raw)
+    display_norm_cand = normalize_display_text(value_raw)
     token_ids = [t.token_id for t in cited_tokens]
 
     def _emit_string(
@@ -1013,3 +728,24 @@ def verify_extraction(
             rejected.append(outcome)
 
     return VerificationReport(verified=verified, rejected=rejected)
+
+
+def verify_extraction_with_scale_guard(
+    parsed_doc: ParsedDocument,
+    candidates: list[FieldCandidate],
+    locale_hint: str | None = None,
+    *,
+    scale_field_paths: Collection[str] = (),
+) -> VerificationReport:
+    """Verify candidates after rejecting unproven scaled values.
+
+    ``scale_field_paths`` lists the fields whose values may carry a scale declaration (for
+    example "in thousands"). Candidates for those fields are rejected with SCALE_UNVERIFIED
+    unless a matching declaration is found near their citation. Callers take the list from
+    their own field schema.
+    """
+    safe, scale_rejected = apply_scale_guard(parsed_doc, candidates, scale_field_paths)
+    report = verify_extraction(parsed_doc, safe, locale_hint)
+    return VerificationReport(
+        verified=report.verified, rejected=[*scale_rejected, *report.rejected]
+    )

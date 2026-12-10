@@ -1,4 +1,5 @@
 import os
+import uuid
 from collections.abc import Iterator
 from urllib.parse import urlsplit, urlunsplit
 
@@ -13,7 +14,8 @@ from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
 
 DEFAULT_ADMIN_BASE = "postgres://postgres:postgres@localhost:5432/postgres"
-TEST_DB_NAME = "sourcetrace_llm_adapter_test"
+# Unique per test process so parallel suites never share a database on one server.
+TEST_DB_NAME = f"sourcetrace_llm_adapter_test_{uuid.uuid4().hex[:10]}"
 
 
 def _derive_test_and_admin_urls() -> tuple[str, str]:

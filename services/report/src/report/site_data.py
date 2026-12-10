@@ -21,6 +21,7 @@ from report.models import (
     SiteRect,
     SiteValue,
 )
+from sourcetrace_platform.paths import page_image_name
 
 PAGES_SUBDIR = "assets/pages"
 
@@ -88,7 +89,7 @@ def resolve_page_png(settings: ReportSettings, fact: Fact) -> Path | None:
     if fact.image_path:
         recorded = Path(fact.image_path)
         candidates.append(recorded if recorded.is_absolute() else settings.data_dir / recorded)
-    candidates.append(settings.pages_source_dir() / f"{fact.doc_id}_p{fact.page_num}.png")
+    candidates.append(settings.pages_source_dir() / page_image_name(fact.doc_id, fact.page_num))
     for candidate in candidates:
         if candidate.is_file():
             return candidate

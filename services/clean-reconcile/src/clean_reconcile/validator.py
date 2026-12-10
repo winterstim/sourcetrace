@@ -16,6 +16,7 @@ from clean_reconcile.models import (
     ValidationOutcome,
 )
 from clean_reconcile.schemas.base import ReconciliationSchema
+from core_verify.normalize import parse_date_with_ambiguity, to_minor_units
 
 _PG_BIGINT_MIN = -(2**63)
 _PG_BIGINT_MAX = 2**63 - 1
@@ -265,11 +266,9 @@ def normalize_amount(raw: object) -> tuple[int | None, tuple[ReasonCode, str] | 
     if not dec.is_finite():
         return None, ("INVALID_AMOUNT", f"Non-finite amount: {raw!r}")
 
-    scaled = dec * 100
-    if scaled % 1 != 0:
+    minor_units = to_minor_units(dec, exact=True)
+    if minor_units is None:
         return None, ("INVALID_AMOUNT", f"Amount exceeds 2 decimal places: {raw!r}")
-
-    minor_units = int(scaled)
     if minor_units < _PG_BIGINT_MIN or minor_units > _PG_BIGINT_MAX:
         return None, ("INVALID_AMOUNT", f"Amount out of 64-bit integer range: {raw!r}")
     return minor_units, None
@@ -365,22 +364,12 @@ def normalize_date(
 
     match = _DMY_MDY_RE.fullmatch(text)
     if match:
-        first = int(match[1])
-        second = int(match[2])
-        year = int(match[3])
         dayfirst = _is_dayfirst_locale(locale_hint)
-        if first > 12 and 1 <= second <= 12:
-            day, month = first, second
-        elif second > 12 and 1 <= first <= 12:
-            month, day = first, second
-        elif dayfirst:
-            day, month = first, second
-        else:
-            month, day = first, second
-        try:
-            return date(year, month, day), None
-        except ValueError:
+        # A concrete day-first or month-first locale always resolves ambiguous dates.
+        parsed, _ = parse_date_with_ambiguity(text, "en_gb" if dayfirst else "en_us")
+        if parsed is None:
             return None, ("INVALID_DATE", f"Invalid calendar date: {raw!r}")
+        return parsed, None
 
     return None, ("INVALID_DATE", f"Unrecognized date format: {raw!r}")
 

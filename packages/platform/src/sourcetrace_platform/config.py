@@ -5,6 +5,8 @@ from urllib.parse import unquote, urlsplit
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from sourcetrace_platform import paths
+
 
 class BasePlatformSettings(BaseSettings):
     """Shared platform-level environment settings for all SourceTrace services."""
@@ -19,6 +21,30 @@ class BasePlatformSettings(BaseSettings):
     database_url: SecretStr
     data_dir: Path = Path("./data")
     log_level: str = "INFO"
+
+    def ingest_root(self) -> Path:
+        """Return the base directory for ingested documents and manifests."""
+        return paths.ingest_root(self.data_dir)
+
+    def pages_cache_dir(self) -> Path:
+        """Return the compressed page-token cache directory."""
+        return paths.pages_cache_dir(self.data_dir)
+
+    def artifacts_root(self) -> Path:
+        """Return the base directory for generated artifacts."""
+        return paths.artifacts_dir(self.data_dir)
+
+    def artifacts_pages_dir(self) -> Path:
+        """Return the rendered upright page image directory."""
+        return paths.artifacts_pages_dir(self.data_dir)
+
+    def page_image_path(self, doc_id: str, page_num: int) -> Path:
+        """Return the rendered page image path for one page of a document."""
+        return paths.page_image_path(self.data_dir, doc_id, page_num)
+
+    def service_staging_dir(self, service: str) -> Path:
+        """Return the staging directory for a service."""
+        return paths.staging_dir(self.data_dir, service)
 
 
 def extract_uri_secrets(raw: str) -> tuple[str, ...]:

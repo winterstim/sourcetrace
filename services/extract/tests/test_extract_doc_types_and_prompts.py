@@ -259,7 +259,7 @@ def test_custom_registered_doc_type_runs_without_core_changes(
         ) -> LLMResponse[ExtractionOutput]:
             assert request.caller_service == "extract"
             assert request.run_id == run_id
-            assert request.idempotency_key == f"{doc_id}:{spec.schema_version}"
+            assert request.idempotency_key == f"{run_id}:{doc_id}:{spec.schema_version}"
             assert request.response_schema is spec.response_schema
             parsed = ExtractionOutput(
                 fields=[
@@ -890,7 +890,7 @@ def test_continued_page_accepts_verified_previous_scale(
 
 
 def test_currency_qualified_scale_is_local_to_table() -> None:
-    from extract.prompts import page_scale_context, scale_context_for_citation
+    from core_verify.scale import page_scale_context, scale_context_for_citation
 
     words = ["Amounts", "in", "$", "millions", "Revenue", "42", "Count", "Total", "7"]
     tokens = [
@@ -1015,7 +1015,7 @@ def test_adjacent_unscaled_table_accepts_only_its_own_scope(
 
 
 def test_continuation_requires_matching_table_evidence() -> None:
-    from extract.prompts import scale_context_for_citation
+    from core_verify.scale import scale_context_for_citation
 
     def make_page(number: int, words: str, table: list[list[str]]) -> ParsedPage:
         tokens = [
@@ -1049,7 +1049,7 @@ def test_continuation_requires_matching_table_evidence() -> None:
 
 
 def test_distant_scale_declaration_requires_review() -> None:
-    from extract.prompts import scale_context_for_citation
+    from core_verify.scale import scale_context_for_citation
 
     words = ["Amounts", "in", "millions", *(["unrelated"] * 40), "Revenue", "42"]
     tokens = [

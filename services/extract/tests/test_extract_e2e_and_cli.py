@@ -409,17 +409,19 @@ def test_real_llm_adapter_respx_roundtrip_writes_call_log(
     with respx.mock(assert_all_called=True) as mock_router:
         mock_router.post("https://api.openai.com/v1/responses").mock(side_effect=_openai_handler)
         summary = run_extract(manifest_path=subset_manifest, settings=clean_extract_env)
+        rerun = run_extract(manifest_path=subset_manifest, settings=clean_extract_env)
 
     assert summary.status == "completed"
+    assert rerun.run_id != summary.run_id
     assert summary.verified_fields == 4
     assert summary.token_input == 300
     assert summary.token_output == 110
 
     with get_connection("extract", settings=clean_extract_env) as conn:
-        call_log_row = conn.execute(
+        call_log_rows = conn.execute(
             "SELECT caller_service, status, provider FROM llm_adapter.call_log"
-        ).fetchone()
-    assert call_log_row == ("extract", "ok", "openai")
+        ).fetchall()
+    assert call_log_rows == [("extract", "ok", "openai")] * 2
 
 
 def test_adversarial_verification_and_provider_error_routing(

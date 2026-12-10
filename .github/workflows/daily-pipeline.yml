@@ -43,7 +43,7 @@ jobs:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-        run: uv run python -m ingest_docs run --source all
+        run: uv run python -m ingest_docs run --source all --watchlist services/registry-sync/config/watchlist.yaml
 
       - name: Sync company registries
         env:
