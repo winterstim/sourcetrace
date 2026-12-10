@@ -1,0 +1,66 @@
+[
+  {
+    "company_name": "Northwind Trading Inc",
+    "txn_date": "2026-02-01",
+    "amount": "$1,500.00",
+    "currency": "usd",
+    "source_pointer": "json:0"
+  },
+  {
+    "company_name": "Acme Logistics Limited",
+    "txn_date": "02 Feb 2026",
+    "amount": 845.5,
+    "currency": "GBP",
+    "source_pointer": "json:1"
+  },
+  {
+    "company_name": "Northwind Trading Inc",
+    "txn_date": "2026-02-03",
+    "amount": "(200.00)",
+    "currency": "USD",
+    "source_pointer": "json:2"
+  },
+  {
+    "company_name": "Beacon Helth Systems",
+    "txn_date": "14/02/2026",
+    "amount": "$99.99",
+    "currency": "USD",
+    "source_pointer": "json:3"
+  },
+  {
+    "company_name": "Pinnacle Cloud",
+    "txn_date": "2026-02-15",
+    "amount": "€2,000.00",
+    "currency": "EUR",
+    "source_pointer": "json:4"
+  },
+  {
+    "company_name": "Obsidian Void Foundry",
+    "txn_date": "2026-02-16",
+    "amount": "320.00",
+    "currency": "USD",
+    "source_pointer": "json:5"
+  },
+  {
+    "company_name": ["bad", "list"],
+    "txn_date": "2026-02-17",
+    "amount": "100.00",
+    "currency": "USD",
+    "source_pointer": "json:6"
+  },
+  {
+    "company_name": "Acme Logistics Ltd",
+    "txn_date": "2026-02-18",
+    "amount": null,
+    "currency": "GBP",
+    "source_pointer": "json:7"
+  },
+  {
+    "company_name": "Acme Logistics Ltd",
+    "txn_date": "not-a-date",
+    "amount": "50.00",
+    "currency": "GBP",
+    "source_pointer": "json:8"
+  },
+  "corrupt-json-array-element"
+]

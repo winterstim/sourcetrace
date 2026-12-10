@@ -58,5 +58,5 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["pytesseract"]
+module = ["pytesseract", "pandas"]
 ignore_missing_imports = true

@@ -1,0 +1,29 @@
+[project]
+name = "clean-reconcile"
+version = "0.1.0"
+description = "Deterministic messy tabular staging, validation, and entity reconciliation service"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "charset-normalizer>=3.4",
+    "duckdb>=2.0.1",
+    "llm-adapter",
+    "pandas>=3.1",
+    "pandera[pandas]>=0.36",
+    "platform",
+    "psycopg>=3.3.10",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16.4",
+    "rapidfuzz>=3.14",
+    "structlog>=26.1",
+]
+
+[tool.uv.sources]
+llm-adapter = { workspace = true }
+platform = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/clean_reconcile"]

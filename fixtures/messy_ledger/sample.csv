@@ -1,0 +1,13 @@
+﻿company_name,txn_date,amount,currency,source_pointer
+"Northwind Trading Inc.",2026-01-05,"$1,234.50",USD,ledger:r1
+"  ACME   LOGISTICS, LTD. ",05/01/2026,"£2,500.00",GBP,ledger:r2
+"Northwind Trading Inc.",2026-01-05,"$1,234.50",USD,ledger:r3
+"Northwind Tradng Corp",2026-01-07,"$450.25",USD,ledger:r4
+"Beacon Health Systems LLC",25/01/2026,"($150.00)",USD,ledger:r5
+"Pinnacle Cloud",2026-01-09,"€3,100.75",EUR,ledger:r6
+"Zeta Quantum Orbital Dynamics",2026-01-10,"$900.00",USD,ledger:r7
+"Northwind Trading Inc.",2026-13-45,"$100.00",USD,ledger:r8
+"Acme Logistics Ltd",2026-01-11,"$100.00",EURO,ledger:r9
+"Acme Logistics Ltd",2026-01-12,"N/A",USD,ledger:r10
+"",2026-01-13,"$50.00",USD,ledger:r11
+"Acme Logistics Ltd",2026-01-14,"$75.00"
