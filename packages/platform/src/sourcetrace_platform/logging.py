@@ -25,16 +25,49 @@ _KEY_PREFIX_RE = re.compile(
 
 def redact_secrets(text: str, extra_secrets: Sequence[str] = ()) -> str:
     """Scrub secrets, URI passwords, Bearer/Basic tokens, private keys, and API key prefixes."""
-    scrubbed = text
-    for secret in sorted((s for s in extra_secrets if s), key=len, reverse=True):
-        if secret in scrubbed:
-            scrubbed = scrubbed.replace(secret, REDACTED)
-    scrubbed = _PRIVATE_KEY_RE.sub(REDACTED, scrubbed)
-    scrubbed = _URI_PASSWORD_RE.sub(rf"\1{REDACTED}\3", scrubbed)
-    scrubbed = _BEARER_RE.sub(rf"\1{REDACTED}", scrubbed)
-    scrubbed = _BASIC_AUTH_RE.sub(rf"\1{REDACTED}", scrubbed)
-    scrubbed = _KEY_PREFIX_RE.sub(REDACTED, scrubbed)
-    return scrubbed
+    spans: list[tuple[int, int]] = []
+    for secret in set(extra_secrets) - {""}:
+        start_pos = 0
+        secret_len = len(secret)
+        while True:
+            idx = text.find(secret, start_pos)
+            if idx == -1:
+                break
+            spans.append((idx, idx + secret_len))
+            start_pos = idx + 1
+
+    for match in _PRIVATE_KEY_RE.finditer(text):
+        spans.append(match.span())
+    for match in _URI_PASSWORD_RE.finditer(text):
+        spans.append(match.span(2))
+    for match in _BEARER_RE.finditer(text):
+        spans.append(match.span(2))
+    for match in _BASIC_AUTH_RE.finditer(text):
+        spans.append(match.span(2))
+    for match in _KEY_PREFIX_RE.finditer(text):
+        spans.append(match.span())
+
+    if not spans:
+        return text
+
+    spans.sort(key=lambda span: (span[0], -span[1]))
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start < merged[-1][1]:
+            prev_start, prev_end = merged[-1]
+            if end > prev_end:
+                merged[-1] = (prev_start, end)
+        else:
+            merged.append((start, end))
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end in merged:
+        parts.append(text[cursor:start])
+        parts.append(REDACTED)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def _redact_value(value: object, extra_secrets: tuple[str, ...]) -> object:

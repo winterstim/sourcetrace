@@ -2,6 +2,7 @@ import io
 import json
 
 import httpx
+import pytest
 from pydantic import SecretStr
 
 from sourcetrace_platform.config import BasePlatformSettings
@@ -167,3 +168,35 @@ def test_configure_logging_invalid_level_defaults_to_info() -> None:
     assert "debug_hidden" not in output
     payload = json.loads(output)
     assert payload["event"] == "info_visible"
+
+
+def test_redact_secrets_extra_secret_postgres_does_not_bypass_uri_password() -> None:
+    text = "429 throttled on postgres://dbuser:supersecretpass@localhost:5432/db"
+    scrubbed = redact_secrets(text, extra_secrets=("postgres",))
+    assert "postgres" not in scrubbed
+    assert "supersecretpass" not in scrubbed
+    assert scrubbed == f"429 throttled on {REDACTED}://dbuser:{REDACTED}@localhost:5432/db"
+
+
+def test_redact_secrets_custom_sk_prefixed_non_standard_suffix() -> None:
+    secret = "sk-muse.prod/secret123"
+    scrubbed = redact_secrets(f"Upstream error with {secret}", extra_secrets=(secret,))
+    assert secret not in scrubbed
+    assert ".prod/secret123" not in scrubbed
+    assert "secret123" not in scrubbed
+    assert scrubbed == f"Upstream error with {REDACTED}"
+
+
+@pytest.mark.parametrize(
+    ("text", "secrets"),
+    [
+        ("abcdef", ("abc", "abcdef")),
+        ("abcdef", ("abcdef", "abc")),
+        ("abcde", ("abc", "cde")),
+        ("abcde", ("cde", "abc")),
+        ("ababa", ("aba",)),
+        ("aaaaa", ("aaa",)),
+    ],
+)
+def test_redact_overlapping_extra_secrets(text: str, secrets: tuple[str, ...]) -> None:
+    assert redact_secrets(f"before {text} after", secrets) == f"before {REDACTED} after"

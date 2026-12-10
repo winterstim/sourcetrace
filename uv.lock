@@ -11,6 +11,7 @@ resolution-markers = [
 members = [
     "clean-reconcile",
     "core-verify",
+    "extract",
     "ingest-docs",
     "llm-adapter",
     "mcp-bench",
@@ -370,6 +371,33 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0d/3e/da0560077b09e964a42c9e4ec735610aaf24e8f010aa46d33c3ef62760e1/duckdb-2.0.1-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647", size = 24944619, upload-time = "2026-11-20T13:35:45.136Z" },
     { url = "https://files.pythonhosted.org/packages/64/24/ef16dd65e70af5d8f8ea23a948f69354a86a13f47b8727a9c1d084e1fd67/duckdb-2.0.1-cp312-abi3-win_amd64.whl", hash = "sha256:67a7dab509897ec1f1d46283783edb8fdc005f02fde6e263fb77a8a3bf7f1b85", size = 16139439, upload-time = "2026-11-20T13:35:47.651Z" },
     { url = "https://files.pythonhosted.org/packages/e4/3c/91080f5428794a647be62f18eb74e8592c08a23c566ec5eb3f7f7daafcc7/duckdb-2.0.1-cp312-abi3-win_arm64.whl", hash = "sha256:c73e8f28853c66d0590ec1bd35ee6ef837ccd50fa4b429149f79ec57e0f0556a", size = 15783028, upload-time = "2026-11-20T13:35:49.872Z" },
+]
+
+[[package]]
+name = "extract"
+version = "0.1.0"
+source = { editable = "services/extract" }
+dependencies = [
+    { name = "core-verify" },
+    { name = "httpx" },
+    { name = "llm-adapter" },
+    { name = "platform" },
+    { name = "psycopg" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "structlog" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "core-verify", editable = "packages/core_verify" },
+    { name = "httpx", specifier = ">=0.29" },
+    { name = "llm-adapter", editable = "services/llm-adapter" },
+    { name = "platform", editable = "packages/platform" },
+    { name = "psycopg", specifier = ">=3.3.10" },
+    { name = "pydantic", specifier = ">=2.14.4,<3" },
+    { name = "pydantic-settings", specifier = ">=2.16.4" },
+    { name = "structlog", specifier = ">=26.1" },
 ]
 
 [[package]]
