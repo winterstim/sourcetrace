@@ -1,0 +1,111 @@
+{
+  "doc_id": "b384a5e47dbf5d6b79cb8779dd7e27af063ee32e65700d7bc7adc113c8d79f47",
+  "seed": 202601,
+  "template_id": "modern_grid",
+  "locale_hint": "en_US",
+  "currency": "USD",
+  "date_format": "YYYY-MM-DD",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 90,
+    "noise_sigma": 2.5
+  },
+  "expected_fields": {
+    "vendor_name": {
+      "value": "Miller, Garza and Carey",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.088235,
+        0.057109,
+        0.359314,
+        0.074628
+      ]
+    },
+    "invoice_number": {
+      "value": "INV-2026-1070",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.776812,
+        0.174371,
+        0.898693,
+        0.187218
+      ]
+    },
+    "issue_date": {
+      "value": "2026-02-22",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.806775,
+        0.199624,
+        0.898693,
+        0.212471
+      ]
+    },
+    "due_date": {
+      "value": "2026-04-08",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.806775,
+        0.224876,
+        0.898693,
+        0.237723
+      ]
+    },
+    "subtotal_amount": {
+      "value": 11520.25,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 2,
+      "bbox_norm": [
+        0.808752,
+        0.459725,
+        0.898693,
+        0.472572
+      ]
+    },
+    "tax_amount": {
+      "value": 921.62,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 2,
+      "bbox_norm": [
+        0.833735,
+        0.490028,
+        0.898693,
+        0.502875
+      ]
+    },
+    "total_amount": {
+      "value": 12441.87,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 2,
+      "bbox_norm": [
+        0.800575,
+        0.524475,
+        0.898693,
+        0.53849
+      ]
+    },
+    "currency": {
+      "value": "USD",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 2,
+      "bbox_norm": [
+        0.86075,
+        0.55821,
+        0.898693,
+        0.571057
+      ]
+    }
+  }
+}

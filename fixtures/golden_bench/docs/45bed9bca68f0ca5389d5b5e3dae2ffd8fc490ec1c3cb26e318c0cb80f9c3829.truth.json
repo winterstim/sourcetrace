@@ -1,0 +1,111 @@
+{
+  "doc_id": "45bed9bca68f0ca5389d5b5e3dae2ffd8fc490ec1c3cb26e318c0cb80f9c3829",
+  "seed": 202601,
+  "template_id": "classic_services",
+  "locale_hint": "en_US",
+  "currency": "USD",
+  "date_format": "MM/DD/YYYY",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 90,
+    "noise_sigma": 2.5
+  },
+  "expected_fields": {
+    "vendor_name": {
+      "value": "Jones LLC",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.088235,
+        0.057109,
+        0.213529,
+        0.074628
+      ]
+    },
+    "invoice_number": {
+      "value": "INV-2026-1005",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.776812,
+        0.174371,
+        0.898693,
+        0.187218
+      ]
+    },
+    "issue_date": {
+      "value": "2026-02-17",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.808752,
+        0.199624,
+        0.898693,
+        0.212471
+      ]
+    },
+    "due_date": {
+      "value": "2026-04-03",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.808752,
+        0.224876,
+        0.898693,
+        0.237723
+      ]
+    },
+    "subtotal_amount": {
+      "value": 8160.25,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.818745,
+        0.560735,
+        0.898693,
+        0.573582
+      ]
+    },
+    "tax_amount": {
+      "value": 652.82,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.833735,
+        0.591038,
+        0.898693,
+        0.603885
+      ]
+    },
+    "total_amount": {
+      "value": 8813.07,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.811477,
+        0.625485,
+        0.898693,
+        0.6395
+      ]
+    },
+    "currency": {
+      "value": "USD",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.86075,
+        0.65922,
+        0.898693,
+        0.672067
+      ]
+    }
+  }
+}

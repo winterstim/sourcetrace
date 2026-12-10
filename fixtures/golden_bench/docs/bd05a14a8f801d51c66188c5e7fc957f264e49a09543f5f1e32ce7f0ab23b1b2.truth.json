@@ -1,0 +1,111 @@
+{
+  "doc_id": "bd05a14a8f801d51c66188c5e7fc957f264e49a09543f5f1e32ce7f0ab23b1b2",
+  "seed": 202601,
+  "template_id": "modern_grid",
+  "locale_hint": "en_GB",
+  "currency": "GBP",
+  "date_format": "DD/MM/YYYY",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 0,
+    "noise_sigma": 3.0
+  },
+  "expected_fields": {
+    "vendor_name": {
+      "value": "Anderson, Doyle and Marshall",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.088235,
+        0.057109,
+        0.439632,
+        0.074628
+      ]
+    },
+    "invoice_number": {
+      "value": "INV-2026-1124",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.776812,
+        0.174371,
+        0.898693,
+        0.187218
+      ]
+    },
+    "issue_date": {
+      "value": "2026-06-10",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.808752,
+        0.199624,
+        0.898693,
+        0.212471
+      ]
+    },
+    "due_date": {
+      "value": "2026-07-25",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.808752,
+        0.224876,
+        0.898693,
+        0.237723
+      ]
+    },
+    "subtotal_amount": {
+      "value": 7518.0,
+      "value_type": "currency",
+      "currency": "GBP",
+      "page_num": 2,
+      "bbox_norm": [
+        0.818745,
+        0.459725,
+        0.898693,
+        0.472572
+      ]
+    },
+    "tax_amount": {
+      "value": 1503.6,
+      "value_type": "currency",
+      "currency": "GBP",
+      "page_num": 2,
+      "bbox_norm": [
+        0.818745,
+        0.490028,
+        0.898693,
+        0.502875
+      ]
+    },
+    "total_amount": {
+      "value": 9021.6,
+      "value_type": "currency",
+      "currency": "GBP",
+      "page_num": 2,
+      "bbox_norm": [
+        0.811477,
+        0.524475,
+        0.898693,
+        0.53849
+      ]
+    },
+    "currency": {
+      "value": "GBP",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 2,
+      "bbox_norm": [
+        0.859743,
+        0.55821,
+        0.898693,
+        0.571057
+      ]
+    }
+  }
+}

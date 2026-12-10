@@ -1,0 +1,1089 @@
+{
+  "golden_set_id": "v1.0",
+  "seed": 202601,
+  "generated_at": "2026-12-09T00:00:00Z",
+  "docs": [
+    {
+      "doc_id": "45bed9bca68f0ca5389d5b5e3dae2ffd8fc490ec1c3cb26e318c0cb80f9c3829",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/45bed9bca68f0ca5389d5b5e3dae2ffd8fc490ec1c3cb26e318c0cb80f9c3829.pdf",
+      "byte_size": 326749,
+      "page_count": 1,
+      "locale_hint": "en_US",
+      "ground_truth_path": "fixtures/golden_bench/docs/45bed9bca68f0ca5389d5b5e3dae2ffd8fc490ec1c3cb26e318c0cb80f9c3829.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Jones LLC",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.213529,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1005",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-02-17",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-04-03",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 8160.25,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.560735,
+            0.898693,
+            0.573582
+          ]
+        },
+        "tax_amount": {
+          "value": 652.82,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.833735,
+            0.591038,
+            0.898693,
+            0.603885
+          ]
+        },
+        "total_amount": {
+          "value": 8813.07,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.811477,
+            0.625485,
+            0.898693,
+            0.6395
+          ]
+        },
+        "currency": {
+          "value": "USD",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.86075,
+            0.65922,
+            0.898693,
+            0.672067
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "12d7e934f9caf7d503550141ec07cc6b9623b4d1a8f3dce29d6993e8b13e543b",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/12d7e934f9caf7d503550141ec07cc6b9623b4d1a8f3dce29d6993e8b13e543b.pdf",
+      "byte_size": 732724,
+      "page_count": 2,
+      "locale_hint": "en_GB",
+      "ground_truth_path": "fixtures/golden_bench/docs/12d7e934f9caf7d503550141ec07cc6b9623b4d1a8f3dce29d6993e8b13e543b.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Cook-Kelly",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.21625,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1021",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-07-02",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-07-17",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 17464.25,
+          "value_type": "currency",
+          "currency": "GBP",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.808752,
+            0.459725,
+            0.898693,
+            0.472572
+          ]
+        },
+        "tax_amount": {
+          "value": 3492.85,
+          "value_type": "currency",
+          "currency": "GBP",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.818745,
+            0.490028,
+            0.898693,
+            0.502875
+          ]
+        },
+        "total_amount": {
+          "value": 20957.1,
+          "value_type": "currency",
+          "currency": "GBP",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.800575,
+            0.524475,
+            0.898693,
+            0.53849
+          ]
+        },
+        "currency": {
+          "value": "GBP",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.859743,
+            0.55821,
+            0.898693,
+            0.571057
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "9b1a65a8639ea4c2f94bf6a4b6c508db5fa5208c18cc1e701d0fda3d9301feb2",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/9b1a65a8639ea4c2f94bf6a4b6c508db5fa5208c18cc1e701d0fda3d9301feb2.pdf",
+      "byte_size": 411934,
+      "page_count": 1,
+      "locale_hint": "de_DE",
+      "ground_truth_path": "fixtures/golden_bench/docs/9b1a65a8639ea4c2f94bf6a4b6c508db5fa5208c18cc1e701d0fda3d9301feb2.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Roskoth GmbH & Co. KG",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.381005,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1035",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-10-28",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-11-27",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 7507.75,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.560735,
+            0.898693,
+            0.573582
+          ]
+        },
+        "tax_amount": {
+          "value": 1426.47,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.591038,
+            0.898693,
+            0.603885
+          ]
+        },
+        "total_amount": {
+          "value": 8934.22,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.811477,
+            0.625485,
+            0.898693,
+            0.6395
+          ]
+        },
+        "currency": {
+          "value": "EUR",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.86075,
+            0.65922,
+            0.898693,
+            0.672067
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "0060c72c163518a3017e37d523fe4975fc2b7870d54c7cb46a9d87aeeb2a6bc5",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/0060c72c163518a3017e37d523fe4975fc2b7870d54c7cb46a9d87aeeb2a6bc5.pdf",
+      "byte_size": 344536,
+      "page_count": 1,
+      "locale_hint": "en_GB",
+      "ground_truth_path": "fixtures/golden_bench/docs/0060c72c163518a3017e37d523fe4975fc2b7870d54c7cb46a9d87aeeb2a6bc5.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Smith Ltd",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.20125,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1054",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-03-31",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.806775,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-04-30",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.806775,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 3775.5,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.560735,
+            0.898693,
+            0.573582
+          ]
+        },
+        "tax_amount": {
+          "value": 755.1,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.833735,
+            0.591038,
+            0.898693,
+            0.603885
+          ]
+        },
+        "total_amount": {
+          "value": 4530.6,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.811477,
+            0.625485,
+            0.898693,
+            0.6395
+          ]
+        },
+        "currency": {
+          "value": "EUR",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.86075,
+            0.65922,
+            0.898693,
+            0.672067
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "b384a5e47dbf5d6b79cb8779dd7e27af063ee32e65700d7bc7adc113c8d79f47",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/b384a5e47dbf5d6b79cb8779dd7e27af063ee32e65700d7bc7adc113c8d79f47.pdf",
+      "byte_size": 602786,
+      "page_count": 2,
+      "locale_hint": "en_US",
+      "ground_truth_path": "fixtures/golden_bench/docs/b384a5e47dbf5d6b79cb8779dd7e27af063ee32e65700d7bc7adc113c8d79f47.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Miller, Garza and Carey",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.359314,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1070",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-02-22",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.806775,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-04-08",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.806775,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 11520.25,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.808752,
+            0.459725,
+            0.898693,
+            0.472572
+          ]
+        },
+        "tax_amount": {
+          "value": 921.62,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.833735,
+            0.490028,
+            0.898693,
+            0.502875
+          ]
+        },
+        "total_amount": {
+          "value": 12441.87,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.800575,
+            0.524475,
+            0.898693,
+            0.53849
+          ]
+        },
+        "currency": {
+          "value": "USD",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.86075,
+            0.55821,
+            0.898693,
+            0.571057
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "55d54b2326438ff338362f77d09b30b8fb775838fe6427ced76c88da79910fdf",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/55d54b2326438ff338362f77d09b30b8fb775838fe6427ced76c88da79910fdf.pdf",
+      "byte_size": 337159,
+      "page_count": 1,
+      "locale_hint": "de_DE",
+      "ground_truth_path": "fixtures/golden_bench/docs/55d54b2326438ff338362f77d09b30b8fb775838fe6427ced76c88da79910fdf.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Ernst",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.150882,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1089",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-03-20",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.806775,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-04-19",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.806775,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 6529.0,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.560735,
+            0.898693,
+            0.573582
+          ]
+        },
+        "tax_amount": {
+          "value": 1240.51,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.591038,
+            0.898693,
+            0.603885
+          ]
+        },
+        "total_amount": {
+          "value": 7769.51,
+          "value_type": "currency",
+          "currency": "EUR",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.811477,
+            0.625485,
+            0.898693,
+            0.6395
+          ]
+        },
+        "currency": {
+          "value": "EUR",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.86075,
+            0.65922,
+            0.898693,
+            0.672067
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "1fce68ce79b28f869da797b31590bfd2dc494ffe685a43cbda40fcf441d43cf9",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/1fce68ce79b28f869da797b31590bfd2dc494ffe685a43cbda40fcf441d43cf9.pdf",
+      "byte_size": 491913,
+      "page_count": 1,
+      "locale_hint": "en_US",
+      "ground_truth_path": "fixtures/golden_bench/docs/1fce68ce79b28f869da797b31590bfd2dc494ffe685a43cbda40fcf441d43cf9.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Ponce-Chaney",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.25848,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1110",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-02-03",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-03-20",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 9368.5,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.818745,
+            0.560735,
+            0.898693,
+            0.573582
+          ]
+        },
+        "tax_amount": {
+          "value": 749.48,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.833735,
+            0.591038,
+            0.898693,
+            0.603885
+          ]
+        },
+        "total_amount": {
+          "value": 10117.98,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.800575,
+            0.625485,
+            0.898693,
+            0.6395
+          ]
+        },
+        "currency": {
+          "value": "USD",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.86075,
+            0.65922,
+            0.898693,
+            0.672067
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "bd05a14a8f801d51c66188c5e7fc957f264e49a09543f5f1e32ce7f0ab23b1b2",
+      "doc_type": "synthetic_invoice",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/bd05a14a8f801d51c66188c5e7fc957f264e49a09543f5f1e32ce7f0ab23b1b2.pdf",
+      "byte_size": 647770,
+      "page_count": 2,
+      "locale_hint": "en_GB",
+      "ground_truth_path": "fixtures/golden_bench/docs/bd05a14a8f801d51c66188c5e7fc957f264e49a09543f5f1e32ce7f0ab23b1b2.truth.json",
+      "expected_fields": {
+        "vendor_name": {
+          "value": "Anderson, Doyle and Marshall",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.088235,
+            0.057109,
+            0.439632,
+            0.074628
+          ]
+        },
+        "invoice_number": {
+          "value": "INV-2026-1124",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.776812,
+            0.174371,
+            0.898693,
+            0.187218
+          ]
+        },
+        "issue_date": {
+          "value": "2026-06-10",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.199624,
+            0.898693,
+            0.212471
+          ]
+        },
+        "due_date": {
+          "value": "2026-07-25",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.808752,
+            0.224876,
+            0.898693,
+            0.237723
+          ]
+        },
+        "subtotal_amount": {
+          "value": 7518.0,
+          "value_type": "currency",
+          "currency": "GBP",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.818745,
+            0.459725,
+            0.898693,
+            0.472572
+          ]
+        },
+        "tax_amount": {
+          "value": 1503.6,
+          "value_type": "currency",
+          "currency": "GBP",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.818745,
+            0.490028,
+            0.898693,
+            0.502875
+          ]
+        },
+        "total_amount": {
+          "value": 9021.6,
+          "value_type": "currency",
+          "currency": "GBP",
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.811477,
+            0.524475,
+            0.898693,
+            0.53849
+          ]
+        },
+        "currency": {
+          "value": "GBP",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 2,
+          "page_num": 2,
+          "bbox_norm": [
+            0.859743,
+            0.55821,
+            0.898693,
+            0.571057
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "71fb54cac96ce3653c11e99d297cfec7518be2b589a90c15d9d073dfd5905bd9",
+      "doc_type": "sec_filing",
+      "mime_type": "text/html",
+      "file_path": "fixtures/golden_bench/docs/71fb54cac96ce3653c11e99d297cfec7518be2b589a90c15d9d073dfd5905bd9.html",
+      "byte_size": 913,
+      "page_count": 1,
+      "locale_hint": "en_US",
+      "ground_truth_path": "fixtures/golden_bench/docs/71fb54cac96ce3653c11e99d297cfec7518be2b589a90c15d9d073dfd5905bd9.truth.json",
+      "expected_fields": {
+        "company_name": {
+          "value": "Meridian Orbital Technologies Inc.",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.27246,
+            0.022182,
+            0.975915,
+            0.061455
+          ]
+        },
+        "cik": {
+          "value": "0000900001",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.3464,
+            0.196727,
+            0.9536,
+            0.236
+          ]
+        },
+        "filing_date": {
+          "value": "2026-02-24",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.5576,
+            0.284,
+            0.9624,
+            0.323273
+          ]
+        },
+        "total_revenue": {
+          "value": 482500000.0,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.0584,
+            0.633091,
+            0.9416,
+            0.672364
+          ]
+        },
+        "operating_income": {
+          "value": 74125000.0,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.0584,
+            0.764,
+            0.9416,
+            0.803273
+          ]
+        }
+      }
+    },
+    {
+      "doc_id": "3e2207516a9e11214b0f04549b183f20472fe7538a51e6707ba0c49a2b410b9f",
+      "doc_type": "sec_filing",
+      "mime_type": "application/pdf",
+      "file_path": "fixtures/golden_bench/docs/3e2207516a9e11214b0f04549b183f20472fe7538a51e6707ba0c49a2b410b9f.pdf",
+      "byte_size": 1820,
+      "page_count": 1,
+      "locale_hint": "en_US",
+      "ground_truth_path": "fixtures/golden_bench/docs/3e2207516a9e11214b0f04549b183f20472fe7538a51e6707ba0c49a2b410b9f.truth.json",
+      "expected_fields": {
+        "company_name": {
+          "value": "Kestrel Infrastructure Holdings Corp.",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.245098,
+            0.098614,
+            0.56169,
+            0.111461
+          ]
+        },
+        "cik": {
+          "value": "0000900002",
+          "value_type": "string",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.245098,
+            0.126391,
+            0.345033,
+            0.139239
+          ]
+        },
+        "filing_date": {
+          "value": "2026-05-12",
+          "value_type": "date",
+          "currency": null,
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.245098,
+            0.154169,
+            0.337016,
+            0.167016
+          ]
+        },
+        "total_revenue": {
+          "value": 128450000.0,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.359477,
+            0.232452,
+            0.494389,
+            0.245299
+          ]
+        },
+        "cash_equivalents": {
+          "value": 34900000.0,
+          "value_type": "currency",
+          "currency": "USD",
+          "expected_page": 1,
+          "page_num": 1,
+          "bbox_norm": [
+            0.359477,
+            0.26023,
+            0.484395,
+            0.273077
+          ]
+        }
+      }
+    }
+  ]
+}

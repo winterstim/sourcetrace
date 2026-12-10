@@ -1,0 +1,75 @@
+{
+  "doc_id": "3e2207516a9e11214b0f04549b183f20472fe7538a51e6707ba0c49a2b410b9f",
+  "seed": 202601,
+  "template_id": "edgar_pdf_8k_exhibit",
+  "locale_hint": "en_US",
+  "currency": "USD",
+  "date_format": "YYYY-MM-DD",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 0,
+    "noise_sigma": 0.0
+  },
+  "expected_fields": {
+    "company_name": {
+      "value": "Kestrel Infrastructure Holdings Corp.",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.245098,
+        0.098614,
+        0.56169,
+        0.111461
+      ]
+    },
+    "cik": {
+      "value": "0000900002",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.245098,
+        0.126391,
+        0.345033,
+        0.139239
+      ]
+    },
+    "filing_date": {
+      "value": "2026-05-12",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.245098,
+        0.154169,
+        0.337016,
+        0.167016
+      ]
+    },
+    "total_revenue": {
+      "value": 128450000.0,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.359477,
+        0.232452,
+        0.494389,
+        0.245299
+      ]
+    },
+    "cash_equivalents": {
+      "value": 34900000.0,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.359477,
+        0.26023,
+        0.484395,
+        0.273077
+      ]
+    }
+  }
+}

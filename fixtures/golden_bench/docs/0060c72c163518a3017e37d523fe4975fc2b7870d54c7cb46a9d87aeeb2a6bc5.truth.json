@@ -1,0 +1,111 @@
+{
+  "doc_id": "0060c72c163518a3017e37d523fe4975fc2b7870d54c7cb46a9d87aeeb2a6bc5",
+  "seed": 202601,
+  "template_id": "classic_services",
+  "locale_hint": "en_GB",
+  "currency": "EUR",
+  "date_format": "YYYY-MM-DD",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 0,
+    "noise_sigma": 3.0
+  },
+  "expected_fields": {
+    "vendor_name": {
+      "value": "Smith Ltd",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.088235,
+        0.057109,
+        0.20125,
+        0.074628
+      ]
+    },
+    "invoice_number": {
+      "value": "INV-2026-1054",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.776812,
+        0.174371,
+        0.898693,
+        0.187218
+      ]
+    },
+    "issue_date": {
+      "value": "2026-03-31",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.806775,
+        0.199624,
+        0.898693,
+        0.212471
+      ]
+    },
+    "due_date": {
+      "value": "2026-04-30",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.806775,
+        0.224876,
+        0.898693,
+        0.237723
+      ]
+    },
+    "subtotal_amount": {
+      "value": 3775.5,
+      "value_type": "currency",
+      "currency": "EUR",
+      "page_num": 1,
+      "bbox_norm": [
+        0.818745,
+        0.560735,
+        0.898693,
+        0.573582
+      ]
+    },
+    "tax_amount": {
+      "value": 755.1,
+      "value_type": "currency",
+      "currency": "EUR",
+      "page_num": 1,
+      "bbox_norm": [
+        0.833735,
+        0.591038,
+        0.898693,
+        0.603885
+      ]
+    },
+    "total_amount": {
+      "value": 4530.6,
+      "value_type": "currency",
+      "currency": "EUR",
+      "page_num": 1,
+      "bbox_norm": [
+        0.811477,
+        0.625485,
+        0.898693,
+        0.6395
+      ]
+    },
+    "currency": {
+      "value": "EUR",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.86075,
+        0.65922,
+        0.898693,
+        0.672067
+      ]
+    }
+  }
+}

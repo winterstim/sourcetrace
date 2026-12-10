@@ -1,0 +1,111 @@
+{
+  "doc_id": "9b1a65a8639ea4c2f94bf6a4b6c508db5fa5208c18cc1e701d0fda3d9301feb2",
+  "seed": 202601,
+  "template_id": "eu_vat_compact",
+  "locale_hint": "de_DE",
+  "currency": "EUR",
+  "date_format": "DD/MM/YYYY",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 270,
+    "noise_sigma": 5.5
+  },
+  "expected_fields": {
+    "vendor_name": {
+      "value": "Roskoth GmbH & Co. KG",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.088235,
+        0.057109,
+        0.381005,
+        0.074628
+      ]
+    },
+    "invoice_number": {
+      "value": "INV-2026-1035",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.776812,
+        0.174371,
+        0.898693,
+        0.187218
+      ]
+    },
+    "issue_date": {
+      "value": "2026-10-28",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.808752,
+        0.199624,
+        0.898693,
+        0.212471
+      ]
+    },
+    "due_date": {
+      "value": "2026-11-27",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.808752,
+        0.224876,
+        0.898693,
+        0.237723
+      ]
+    },
+    "subtotal_amount": {
+      "value": 7507.75,
+      "value_type": "currency",
+      "currency": "EUR",
+      "page_num": 1,
+      "bbox_norm": [
+        0.818745,
+        0.560735,
+        0.898693,
+        0.573582
+      ]
+    },
+    "tax_amount": {
+      "value": 1426.47,
+      "value_type": "currency",
+      "currency": "EUR",
+      "page_num": 1,
+      "bbox_norm": [
+        0.818745,
+        0.591038,
+        0.898693,
+        0.603885
+      ]
+    },
+    "total_amount": {
+      "value": 8934.22,
+      "value_type": "currency",
+      "currency": "EUR",
+      "page_num": 1,
+      "bbox_norm": [
+        0.811477,
+        0.625485,
+        0.898693,
+        0.6395
+      ]
+    },
+    "currency": {
+      "value": "EUR",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.86075,
+        0.65922,
+        0.898693,
+        0.672067
+      ]
+    }
+  }
+}

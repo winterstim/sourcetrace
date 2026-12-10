@@ -1,0 +1,75 @@
+{
+  "doc_id": "71fb54cac96ce3653c11e99d297cfec7518be2b589a90c15d9d073dfd5905bd9",
+  "seed": 202601,
+  "template_id": "edgar_html_10k",
+  "locale_hint": "en_US",
+  "currency": "USD",
+  "date_format": "YYYY-MM-DD",
+  "degradation": {
+    "dpi": 150,
+    "rotation_deg": 0,
+    "noise_sigma": 0.0
+  },
+  "expected_fields": {
+    "company_name": {
+      "value": "Meridian Orbital Technologies Inc.",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.27246,
+        0.022182,
+        0.975915,
+        0.061455
+      ]
+    },
+    "cik": {
+      "value": "0000900001",
+      "value_type": "string",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.3464,
+        0.196727,
+        0.9536,
+        0.236
+      ]
+    },
+    "filing_date": {
+      "value": "2026-02-24",
+      "value_type": "date",
+      "currency": null,
+      "page_num": 1,
+      "bbox_norm": [
+        0.5576,
+        0.284,
+        0.9624,
+        0.323273
+      ]
+    },
+    "total_revenue": {
+      "value": 482500000.0,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.0584,
+        0.633091,
+        0.9416,
+        0.672364
+      ]
+    },
+    "operating_income": {
+      "value": 74125000.0,
+      "value_type": "currency",
+      "currency": "USD",
+      "page_num": 1,
+      "bbox_norm": [
+        0.0584,
+        0.764,
+        0.9416,
+        0.803273
+      ]
+    }
+  }
+}
