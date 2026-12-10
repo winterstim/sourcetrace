@@ -1,0 +1,24 @@
+pricing_version = "2026-12-09"
+
+# USD per 1,000,000 tokens
+[models.openai]
+"gpt-4o" = { input_per_1m = "2.50", cached_input_per_1m = "1.25", output_per_1m = "10.00" }
+"gpt-4o-mini" = { input_per_1m = "0.15", cached_input_per_1m = "0.075", output_per_1m = "0.60" }
+"gpt-4.1" = { input_per_1m = "2.00", cached_input_per_1m = "0.50", output_per_1m = "8.00" }
+"gpt-4.1-mini" = { input_per_1m = "0.40", cached_input_per_1m = "0.10", output_per_1m = "1.60" }
+"gpt-4.1-nano" = { input_per_1m = "0.10", cached_input_per_1m = "0.025", output_per_1m = "0.40" }
+"gpt-5" = { input_per_1m = "1.25", cached_input_per_1m = "0.125", output_per_1m = "10.00" }
+"gpt-5-mini" = { input_per_1m = "0.25", cached_input_per_1m = "0.025", output_per_1m = "2.00" }
+
+[models.anthropic]
+"claude-sonnet-4-5" = { input_per_1m = "3.00", cached_input_per_1m = "0.30", output_per_1m = "15.00" }
+"claude-haiku-4-5" = { input_per_1m = "1.00", cached_input_per_1m = "0.10", output_per_1m = "5.00" }
+"claude-opus-4-5" = { input_per_1m = "5.00", cached_input_per_1m = "0.50", output_per_1m = "25.00" }
+
+[models.google]
+"gemini-2.5-flash" = { input_per_1m = "0.30", cached_input_per_1m = "0.075", output_per_1m = "2.50" }
+"gemini-2.5-pro" = { input_per_1m = "1.25", cached_input_per_1m = "0.31", output_per_1m = "10.00" }
+
+[models.meta_muse]
+# [UNVERIFIED] Placeholder rates pending live Meta Muse pricing verification
+"default" = { input_per_1m = "0.00", cached_input_per_1m = "0.00", output_per_1m = "0.00" }

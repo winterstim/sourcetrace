@@ -1,0 +1,27 @@
+[project]
+name = "llm-adapter"
+version = "0.1.0"
+description = "Unified structured-output LLM adapter across OpenAI, Anthropic, Google Gemini, and Meta Muse"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic>=2.19",
+    "google-genai>=3.8",
+    "httpx>=0.29",
+    "httpx2>=2.18",
+    "openai>=3.66",
+    "platform",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16.4",
+    "structlog>=26.1",
+    "tenacity>=9.1,<9.2",
+]
+
+[tool.uv.sources]
+platform = { workspace = true }
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llm_adapter"]

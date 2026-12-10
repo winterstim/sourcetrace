@@ -1,0 +1,424 @@
+import asyncio
+import hashlib
+import json
+import random
+import time
+from typing import Any
+
+import httpx
+import structlog
+from pydantic import BaseModel, ValidationError
+from tenacity import (
+    AsyncRetrying,
+    RetryCallState,
+    Retrying,
+    retry_if_exception,
+    stop_after_attempt,
+)
+
+from llm_adapter.call_log import CallLogRecord, CallLogStatus, write_call_log
+from llm_adapter.config import LLMAdapterSettings, resolve_api_key
+from llm_adapter.drivers import (
+    RawProviderResult,
+    dispatch_async,
+    dispatch_sync,
+    resolve_log_model,
+    scrub_text,
+)
+from llm_adapter.models import (
+    AdapterError,
+    LLMRequest,
+    LLMResponse,
+    ProviderHTTPError,
+    ProviderRefusalError,
+    ProviderTimeoutError,
+    RateLimitError,
+    SchemaValidationError,
+    TokenUsage,
+)
+from llm_adapter.pricing import estimate_cost
+
+_BACKOFF_BASE_S = 1.5
+_BACKOFF_CAP_S = 30.0
+_HANDLED_DISPATCH_ERRORS = (
+    RateLimitError,
+    ProviderTimeoutError,
+    ProviderHTTPError,
+    ProviderRefusalError,
+)
+
+_logger = structlog.get_logger("llm_adapter.client")
+
+
+def compute_prompt_sha256(request: LLMRequest[Any]) -> str:
+    """Compute a deterministic SHA-256 hex digest of the request prompt and schema name."""
+    payload = {
+        "schema": request.response_schema.__name__,
+        "messages": [
+            {
+                "role": msg.role,
+                "content": msg.content,
+                "attachments": [
+                    {
+                        "mime_type": att.mime_type,
+                        "sha256": hashlib.sha256(att.data_b64.encode("ascii")).hexdigest(),
+                    }
+                    for att in msg.attachments
+                ],
+            }
+            for msg in request.messages
+        ],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _is_retryable(exc: BaseException) -> bool:
+    return isinstance(exc, AdapterError) and exc.retryable
+
+
+def _compute_retry_wait(retry_state: RetryCallState) -> float:
+    outcome = retry_state.outcome
+    if outcome is not None and outcome.failed:
+        exc = outcome.exception()
+        if isinstance(exc, AdapterError) and exc.retry_after_s is not None:
+            return exc.retry_after_s
+    exp_cap = min(_BACKOFF_CAP_S, _BACKOFF_BASE_S * (2 ** max(0, retry_state.attempt_number - 1)))
+    return random.uniform(0.0, exp_cap)
+
+
+def _error_status(exc: AdapterError) -> CallLogStatus:
+    if isinstance(exc, RateLimitError):
+        return "rate_limited"
+    if isinstance(exc, ProviderRefusalError):
+        return "refused"
+    if isinstance(exc, SchemaValidationError):
+        return "schema_error"
+    return "error"
+
+
+def _build_failure_record(
+    request: LLMRequest[Any],
+    exc: AdapterError,
+    *,
+    settings: LLMAdapterSettings,
+    prompt_sha256: str,
+    attempt_num: int,
+    attempt_latency_ms: int,
+) -> CallLogRecord:
+    status = _error_status(exc)
+    model_for_log = resolve_log_model(request, settings)
+    _logger.warning(
+        "llm_call_attempt_failed",
+        run_id=str(request.run_id),
+        caller_service=request.caller_service,
+        provider=request.provider,
+        model=model_for_log,
+        attempt=attempt_num,
+        status=status,
+        error_type=type(exc).__name__,
+        latency_ms=attempt_latency_ms,
+        prompt_sha256=prompt_sha256,
+    )
+    return CallLogRecord(
+        run_id=request.run_id,
+        caller_service=request.caller_service,
+        idempotency_key=request.idempotency_key,
+        attempt=attempt_num,
+        provider=request.provider,
+        model=model_for_log,
+        prompt_sha256=prompt_sha256,
+        schema_name=request.response_schema.__name__,
+        status=status,
+        input_tokens=exc.input_tokens,
+        output_tokens=exc.output_tokens,
+        estimated_cost_usd=None,
+        latency_ms=attempt_latency_ms,
+        error_type=type(exc).__name__,
+    )
+
+
+def _build_usage(request: LLMRequest[Any], raw: RawProviderResult) -> TokenUsage:
+    cost_usd, pricing_version = estimate_cost(
+        request.provider,
+        raw.model,
+        raw.input_tokens,
+        raw.output_tokens,
+        cached_input_tokens=raw.cached_input_tokens,
+    )
+    return TokenUsage(
+        input_tokens=raw.input_tokens,
+        output_tokens=raw.output_tokens,
+        cached_input_tokens=raw.cached_input_tokens,
+        total_tokens=raw.total_tokens,
+        estimated_cost_usd=cost_usd,
+        pricing_version=pricing_version,
+    )
+
+
+def _format_validation_detail(exc: ValidationError, settings: LLMAdapterSettings) -> str:
+    parts = [
+        f"{'.'.join(str(segment) for segment in err['loc']) or '<root>'}: {err['msg']}"
+        for err in exc.errors(include_input=False)
+    ]
+    return scrub_text("; ".join(parts) or "Validation failed", settings)
+
+
+def _validate_parsed[T: BaseModel](
+    request: LLMRequest[T],
+    raw: RawProviderResult,
+    settings: LLMAdapterSettings,
+) -> tuple[T | None, SchemaValidationError | None]:
+    try:
+        return request.response_schema.model_validate_json(raw.raw_text), None
+    except ValidationError as exc:
+        detail = _format_validation_detail(exc, settings)
+        schema_err = SchemaValidationError(
+            detail,
+            raw_text=raw.raw_text,
+            provider_request_id=raw.provider_request_id,
+            input_tokens=raw.input_tokens,
+            output_tokens=raw.output_tokens,
+        )
+        return None, schema_err
+
+
+def _build_schema_error_record(
+    request: LLMRequest[Any],
+    raw: RawProviderResult,
+    usage: TokenUsage,
+    *,
+    prompt_sha256: str,
+    attempt_num: int,
+    attempt_latency_ms: int,
+) -> CallLogRecord:
+    _logger.warning(
+        "llm_call_schema_error",
+        run_id=str(request.run_id),
+        caller_service=request.caller_service,
+        provider=request.provider,
+        model=raw.model,
+        attempt=attempt_num,
+        latency_ms=attempt_latency_ms,
+        prompt_sha256=prompt_sha256,
+    )
+    return CallLogRecord(
+        run_id=request.run_id,
+        caller_service=request.caller_service,
+        idempotency_key=request.idempotency_key,
+        attempt=attempt_num,
+        provider=request.provider,
+        model=raw.model,
+        prompt_sha256=prompt_sha256,
+        schema_name=request.response_schema.__name__,
+        status="schema_error",
+        input_tokens=raw.input_tokens,
+        output_tokens=raw.output_tokens,
+        estimated_cost_usd=usage.estimated_cost_usd,
+        latency_ms=attempt_latency_ms,
+        error_type="SchemaValidationError",
+    )
+
+
+def _emit_success[T: BaseModel](
+    request: LLMRequest[T],
+    raw: RawProviderResult,
+    parsed: T,
+    usage: TokenUsage,
+    *,
+    prompt_sha256: str,
+    attempt_num: int,
+    attempt_latency_ms: int,
+    total_latency_ms: int,
+) -> tuple[LLMResponse[T], CallLogRecord]:
+    response = LLMResponse[T](
+        parsed=parsed,
+        raw_text=raw.raw_text,
+        provider=request.provider,
+        model=raw.model,
+        provider_request_id=raw.provider_request_id,
+        usage=usage,
+        latency_ms=total_latency_ms,
+        attempts=attempt_num,
+        prompt_sha256=prompt_sha256,
+    )
+    _logger.info(
+        "llm_call_succeeded",
+        run_id=str(request.run_id),
+        caller_service=request.caller_service,
+        provider=request.provider,
+        model=raw.model,
+        attempt=attempt_num,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        estimated_cost_usd=str(usage.estimated_cost_usd),
+        latency_ms=total_latency_ms,
+        prompt_sha256=prompt_sha256,
+    )
+    record = CallLogRecord(
+        run_id=request.run_id,
+        caller_service=request.caller_service,
+        idempotency_key=request.idempotency_key,
+        attempt=attempt_num,
+        provider=request.provider,
+        model=raw.model,
+        prompt_sha256=prompt_sha256,
+        schema_name=request.response_schema.__name__,
+        status="ok",
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        estimated_cost_usd=usage.estimated_cost_usd,
+        latency_ms=attempt_latency_ms,
+        error_type=None,
+    )
+    return response, record
+
+
+def _process_raw_result[T: BaseModel](
+    request: LLMRequest[T],
+    raw: RawProviderResult,
+    settings: LLMAdapterSettings,
+    *,
+    prompt_sha256: str,
+    attempt_num: int,
+    attempt_start: float,
+    total_start: float,
+) -> tuple[LLMResponse[T] | None, CallLogRecord, SchemaValidationError | None]:
+    attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
+    total_latency = max(0, round((time.monotonic() - total_start) * 1000))
+    usage = _build_usage(request, raw)
+    parsed, schema_err = _validate_parsed(request, raw, settings)
+    if schema_err is not None:
+        record = _build_schema_error_record(
+            request,
+            raw,
+            usage,
+            prompt_sha256=prompt_sha256,
+            attempt_num=attempt_num,
+            attempt_latency_ms=attempt_latency,
+        )
+        return None, record, schema_err
+    assert parsed is not None
+    response, record = _emit_success(
+        request,
+        raw,
+        parsed,
+        usage,
+        prompt_sha256=prompt_sha256,
+        attempt_num=attempt_num,
+        attempt_latency_ms=attempt_latency,
+        total_latency_ms=total_latency,
+    )
+    return response, record, None
+
+
+def call_structured[T: BaseModel](
+    request: LLMRequest[T],
+    *,
+    settings: LLMAdapterSettings | None = None,
+    http_client: httpx.Client | None = None,
+) -> LLMResponse[T]:
+    """Execute a synchronous structured-output LLM call with retries, pricing, and audit logging."""
+    resolved_settings = settings if settings is not None else LLMAdapterSettings()
+    api_key = resolve_api_key(request.provider, resolved_settings)
+    prompt_sha256 = compute_prompt_sha256(request)
+    total_start = time.monotonic()
+
+    retrying = Retrying(
+        stop=stop_after_attempt(request.max_retries + 1),
+        wait=_compute_retry_wait,
+        retry=retry_if_exception(_is_retryable),
+        reraise=True,
+    )
+
+    for attempt in retrying:
+        with attempt:
+            attempt_num = attempt.retry_state.attempt_number
+            attempt_start = time.monotonic()
+            try:
+                raw = dispatch_sync(request, api_key, resolved_settings, http_client)
+            except _HANDLED_DISPATCH_ERRORS as exc:
+                attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
+                record = _build_failure_record(
+                    request,
+                    exc,
+                    settings=resolved_settings,
+                    prompt_sha256=prompt_sha256,
+                    attempt_num=attempt_num,
+                    attempt_latency_ms=attempt_latency,
+                )
+                write_call_log(record, resolved_settings)
+                raise
+
+            response, record, schema_err = _process_raw_result(
+                request,
+                raw,
+                resolved_settings,
+                prompt_sha256=prompt_sha256,
+                attempt_num=attempt_num,
+                attempt_start=attempt_start,
+                total_start=total_start,
+            )
+            write_call_log(record, resolved_settings)
+            if schema_err is not None:
+                raise schema_err
+            assert response is not None
+            return response
+
+    raise AssertionError("Unreachable")
+
+
+async def acall_structured[T: BaseModel](
+    request: LLMRequest[T],
+    *,
+    settings: LLMAdapterSettings | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> LLMResponse[T]:
+    """Execute an async structured-output LLM call with retries, pricing, and audit logging."""
+    resolved_settings = settings if settings is not None else LLMAdapterSettings()
+    api_key = resolve_api_key(request.provider, resolved_settings)
+    prompt_sha256 = compute_prompt_sha256(request)
+    total_start = time.monotonic()
+
+    retrying = AsyncRetrying(
+        stop=stop_after_attempt(request.max_retries + 1),
+        wait=_compute_retry_wait,
+        retry=retry_if_exception(_is_retryable),
+        reraise=True,
+    )
+
+    async for attempt in retrying:
+        with attempt:
+            attempt_num = attempt.retry_state.attempt_number
+            attempt_start = time.monotonic()
+            try:
+                raw = await dispatch_async(request, api_key, resolved_settings, http_client)
+            except _HANDLED_DISPATCH_ERRORS as exc:
+                attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
+                record = _build_failure_record(
+                    request,
+                    exc,
+                    settings=resolved_settings,
+                    prompt_sha256=prompt_sha256,
+                    attempt_num=attempt_num,
+                    attempt_latency_ms=attempt_latency,
+                )
+                await asyncio.to_thread(write_call_log, record, resolved_settings)
+                raise
+
+            response, record, schema_err = _process_raw_result(
+                request,
+                raw,
+                resolved_settings,
+                prompt_sha256=prompt_sha256,
+                attempt_num=attempt_num,
+                attempt_start=attempt_start,
+                total_start=total_start,
+            )
+            await asyncio.to_thread(write_call_log, record, resolved_settings)
+            if schema_err is not None:
+                raise schema_err
+            assert response is not None
+            return response
+
+    raise AssertionError("Unreachable")
