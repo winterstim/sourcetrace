@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from pydantic import SecretStr
 
 from clean_reconcile.config import CleanReconcileSettings
 from clean_reconcile.loader import (
@@ -16,6 +17,7 @@ from clean_reconcile.loader import (
 )
 from clean_reconcile.matcher import reconcile_rows
 from clean_reconcile.models import RegistryEntry
+from clean_reconcile.schemas import get_schema
 from clean_reconcile.stager import stage_file
 from clean_reconcile.validator import normalize_amount, validate_staged_rows
 
@@ -44,6 +46,7 @@ def _row_strategy() -> st.SearchStrategy[dict[str, str]]:
         [
             "$1,234.50",
             "(250.00)",
+            "150,25",
             "100",
             "N/A",
             "12.345",
@@ -95,10 +98,9 @@ def test_property_csv_conservation_under_randomized_corruption(
     rows: list[dict[str, str]],
     corrupt_indices: list[int],
 ) -> None:
-    from pydantic import SecretStr
-
     tmp_dir: Path = tmp_path_factory.mktemp("prop_csv")  # type: ignore[attr-defined]
     csv_path = tmp_dir / "messy.csv"
+    schema = get_schema("company_ledger")
 
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
@@ -116,7 +118,7 @@ def test_property_csv_conservation_under_randomized_corruption(
     staging = stage_file(csv_path, "csv")
     try:
         verify_duckdb_staging(staging.conn, staging.source_rows)
-        validation = validate_staged_rows(staging.conn)
+        validation = validate_staged_rows(staging.conn, schema=schema)
     finally:
         staging.conn.close()
 
@@ -131,6 +133,7 @@ def test_property_csv_conservation_under_randomized_corruption(
     match_outcome = reconcile_rows(
         validation.validated,
         registry,
+        schema=schema,
         batch_id=uuid4(),
         run_id=uuid4(),
         settings=cfg,
@@ -149,10 +152,9 @@ def test_property_jsonl_conservation_under_randomized_corruption(
     rows: list[dict[str, str]],
     corrupt_indices: list[int],
 ) -> None:
-    from pydantic import SecretStr
-
     tmp_dir: Path = tmp_path_factory.mktemp("prop_jsonl")  # type: ignore[attr-defined]
     jsonl_path = tmp_dir / "messy.jsonl"
+    schema = get_schema("company_ledger")
 
     lines: list[str] = []
     for idx, row in enumerate(rows):
@@ -165,7 +167,7 @@ def test_property_jsonl_conservation_under_randomized_corruption(
     staging = stage_file(jsonl_path, "json")
     try:
         verify_duckdb_staging(staging.conn, staging.source_rows)
-        validation = validate_staged_rows(staging.conn)
+        validation = validate_staged_rows(staging.conn, schema=schema)
     finally:
         staging.conn.close()
 
@@ -180,6 +182,7 @@ def test_property_jsonl_conservation_under_randomized_corruption(
     match_outcome = reconcile_rows(
         validation.validated,
         registry,
+        schema=schema,
         batch_id=uuid4(),
         run_id=uuid4(),
         settings=cfg,

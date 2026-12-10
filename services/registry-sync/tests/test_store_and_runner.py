@@ -805,9 +805,10 @@ def test_since_filter_and_dry_run(
                 "(SELECT count(*) FROM registry_sync.sync_status), "
                 "(SELECT count(*) FROM registry_sync.companies), "
                 "(SELECT count(*) FROM registry_sync.company_facts), "
-                "(SELECT count(*) FROM registry_sync.watermarks)"
+                "(SELECT count(*) FROM registry_sync.watermarks), "
+                "(SELECT count(*) FROM platform.pipeline_runs)"
             ).fetchone()
-        assert dry_counts == (0, 0, 0, 0)
+        assert dry_counts == (0, 0, 0, 0, 0)
 
         live_summary = run_sync(
             source="sec_edgar",
@@ -821,7 +822,60 @@ def test_since_filter_and_dry_run(
     assert live_summary.facts_upserted == 3
     with get_connection("registry_sync", settings=settings) as conn:
         sync_rows = conn.execute("SELECT count(*) FROM registry_sync.sync_status").fetchone()
+        pipe_row = conn.execute(
+            "SELECT run_id, service_name, status, metrics_json "
+            "FROM platform.pipeline_runs WHERE run_id = %s",
+            (live_summary.run_id,),
+        ).fetchone()
         facts_rows = conn.execute("SELECT filed_date FROM registry_sync.company_facts").fetchall()
     assert sync_rows == (1,)
+    assert pipe_row is not None
+    assert pipe_row[0] == live_summary.run_id
+    assert pipe_row[1] == "registry_sync"
+    assert pipe_row[2] == "completed"
+    assert pipe_row[3]["facts_upserted"] == 3
     assert len(facts_rows) == 3
     assert all(row[0] >= date(2024, 11, 1) for row in facts_rows)
+
+
+def test_run_sync_finalizes_sync_status_and_pipeline_run_on_unexpected_runtime_error(
+    clean_registry_sync_db: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    watchlist = _write_watchlist(tmp_path, [("sec_edgar", "0000320193")])
+    settings = _db_settings(clean_registry_sync_db, ch_api_key="ch-secret-leak-guard")
+
+    def _unexpected_boom(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("unexpected boom with ch-secret-leak-guard")
+
+    monkeypatch.setattr("registry_sync.runner.persist_entity_sync", _unexpected_boom)
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get("https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json").mock(
+            return_value=httpx.Response(200, content=_edgar_fixture(320193, "Apple Inc."))
+        )
+        with pytest.raises(RuntimeError, match="unexpected boom"):
+            run_sync(source="sec_edgar", settings=settings, watchlist_path=watchlist)
+
+    with get_connection("registry_sync", settings=settings) as conn:
+        sync_row = conn.execute(
+            "SELECT run_id, status, finished_at, entities_failed, error_summary "
+            "FROM registry_sync.sync_status ORDER BY started_at DESC LIMIT 1"
+        ).fetchone()
+        pipe_row = conn.execute(
+            "SELECT run_id, status, error_summary FROM platform.pipeline_runs "
+            "WHERE service_name = 'registry_sync' ORDER BY started_at DESC LIMIT 1"
+        ).fetchone()
+
+    assert sync_row is not None
+    assert pipe_row is not None
+    assert sync_row[0] == pipe_row[0]
+    assert sync_row[1] == "failed"
+    assert sync_row[2] is not None
+    assert sync_row[3] == 1
+    assert "RuntimeError" in sync_row[4]
+    assert "ch-secret-leak-guard" not in sync_row[4]
+    assert pipe_row[1] == "failed"
+    assert "RuntimeError" in pipe_row[2]
+    assert "ch-secret-leak-guard" not in pipe_row[2]

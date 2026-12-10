@@ -4,7 +4,7 @@ from sourcetrace_platform.config import (
     extract_uri_secrets,
 )
 from sourcetrace_platform.db import close_pools, get_connection
-from sourcetrace_platform.http import RateLimitedClient
+from sourcetrace_platform.http import RateLimitedClient, parse_retry_after
 from sourcetrace_platform.logging import REDACTED, configure_logging, redact_secrets
 from sourcetrace_platform.migrations import (
     MigrationChecksumError,
@@ -37,6 +37,7 @@ __all__ = [
     "get_connection",
     "get_neon_storage_mb",
     "is_neon_storage_warning",
+    "parse_retry_after",
     "redact_secrets",
     "track_run",
 ]

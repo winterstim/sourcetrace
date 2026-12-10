@@ -2,7 +2,7 @@ import math
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from types import TracebackType
@@ -28,7 +28,8 @@ class _RetryableHTTPStatusError(Exception):
         self.retry_after = retry_after
 
 
-def _parse_retry_after(header_value: str | None) -> float | None:
+def parse_retry_after(header_value: str | None) -> float | None:
+    """Parse a numeric or HTTP-date Retry-After header into clamped seconds."""
     if not header_value:
         return None
     stripped = header_value.strip()
@@ -130,7 +131,7 @@ class RateLimitedClient:
                     self._acquire_slot()
                     response = self._client.get(url, params=params, headers=headers)
                     if response.status_code == 429 or 500 <= response.status_code < 600:
-                        retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+                        retry_after = parse_retry_after(response.headers.get("Retry-After"))
                         raise _RetryableHTTPStatusError(response, retry_after)
                     response.raise_for_status()
                     return response
@@ -138,6 +139,10 @@ class RateLimitedClient:
             exc.response.raise_for_status()
             return exc.response
         raise AssertionError("Unreachable")
+
+    def add_response_hook(self, callback: Callable[[httpx.Response], None]) -> None:
+        """Register a callback invoked with each HTTP response received by the client."""
+        self._client.event_hooks.setdefault("response", []).append(callback)
 
     def close(self) -> None:
         """Close the underlying httpx client."""

@@ -32,6 +32,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Input file format",
     )
     run_parser.add_argument(
+        "--schema",
+        dest="schema_name",
+        default=None,
+        help="Registered reconciliation schema name (default: company_ledger)",
+    )
+    run_parser.add_argument(
         "--locale",
         default=None,
         help="Locale hint for ambiguous numeric dates (e.g. en_GB or en_US)",
@@ -51,10 +57,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.input,
                 args.source_format,
                 settings=settings,
+                schema_name=args.schema_name,
                 locale_hint=args.locale,
                 trigger="cli",
             )
-        except (FileNotFoundError, StagingError, ConservationProofError) as exc:
+        except (FileNotFoundError, StagingError, ConservationProofError, ValueError) as exc:
             error_payload = {
                 "status": "failed",
                 "error_type": type(exc).__name__,

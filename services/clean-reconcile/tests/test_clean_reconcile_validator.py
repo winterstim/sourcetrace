@@ -1,11 +1,13 @@
 from datetime import date
 from pathlib import Path
 
+from clean_reconcile.schemas import get_schema
 from clean_reconcile.stager import stage_file
 from clean_reconcile.validator import (
     normalize_amount,
     normalize_currency,
     normalize_date,
+    normalize_label,
     validate_staged_rows,
 )
 
@@ -13,11 +15,21 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES_DIR = REPO_ROOT / "fixtures" / "messy_ledger"
 
 
+def test_normalize_label_cases() -> None:
+    assert normalize_label("  Northwind Trading Inc. ") == ("Northwind Trading Inc.", None)
+    assert normalize_label(None)[1][0] == "MISSING_REQUIRED_FIELD"  # type: ignore[index]
+    assert normalize_label("   ")[1][0] == "MISSING_REQUIRED_FIELD"  # type: ignore[index]
+    assert normalize_label(42)[1][0] == "SCHEMA_TYPE_ERROR"  # type: ignore[index]
+
+
 def test_normalize_amount_handles_symbols_commas_parens_and_rejects_bad() -> None:
     assert normalize_amount("$1,234.50")[0] == 123450
     assert normalize_amount("£2,500.00")[0] == 250000
     assert normalize_amount("($150.00)")[0] == -15000
     assert normalize_amount("€1.234,50")[0] == 123450
+    assert normalize_amount("150,25")[0] == 15025
+    assert normalize_amount("€150,25")[0] == 15025
+    assert normalize_amount("(150,25)")[0] == -15025
     assert normalize_amount(845.5)[0] == 84550
     assert normalize_amount(-42)[0] == -4200
 
@@ -25,6 +37,8 @@ def test_normalize_amount_handles_symbols_commas_parens_and_rejects_bad() -> Non
     assert normalize_amount("   ")[1][0] == "MISSING_REQUIRED_FIELD"  # type: ignore[index]
     assert normalize_amount("N/A")[1][0] == "INVALID_AMOUNT"  # type: ignore[index]
     assert normalize_amount("12.345")[1][0] == "INVALID_AMOUNT"  # type: ignore[index]
+    assert normalize_amount("150,2555")[1][0] == "INVALID_AMOUNT"  # type: ignore[index]
+    assert normalize_amount("1.234,567")[1][0] == "INVALID_AMOUNT"  # type: ignore[index]
     assert normalize_amount(True)[1][0] == "SCHEMA_TYPE_ERROR"  # type: ignore[index]
     assert normalize_amount([100])[1][0] == "SCHEMA_TYPE_ERROR"  # type: ignore[index]
 
@@ -52,9 +66,10 @@ def test_normalize_currency_cases() -> None:
 
 
 def test_validate_sample_csv_routes_every_reason_code() -> None:
+    schema = get_schema("company_ledger")
     staging = stage_file(FIXTURES_DIR / "sample.csv", "csv")
     try:
-        outcome = validate_staged_rows(staging.conn, locale_hint="en_GB")
+        outcome = validate_staged_rows(staging.conn, schema=schema, locale_hint="en_GB")
     finally:
         staging.conn.close()
 
@@ -77,9 +92,10 @@ def test_validate_sample_csv_routes_every_reason_code() -> None:
 
 
 def test_validate_sample_json_routes_schema_type_and_parse_errors() -> None:
+    schema = get_schema("company_ledger")
     staging = stage_file(FIXTURES_DIR / "sample.json", "json")
     try:
-        outcome = validate_staged_rows(staging.conn, locale_hint="en_GB")
+        outcome = validate_staged_rows(staging.conn, schema=schema, locale_hint="en_GB")
     finally:
         staging.conn.close()
 

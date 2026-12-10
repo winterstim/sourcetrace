@@ -34,12 +34,12 @@ CREATE TABLE IF NOT EXISTS clean_reconcile.loaded_records (
 
 DO $$
 BEGIN
-    IF to_regclass('registry_sync.companies') IS NOT NULL
-       AND NOT EXISTS (
-           SELECT 1
-           FROM pg_constraint
-           WHERE conname = 'fk_clean_reconcile_loaded_matched_company'
-       ) THEN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'fk_clean_reconcile_loaded_matched_company'
+          AND conrelid = 'clean_reconcile.loaded_records'::regclass
+    ) THEN
         ALTER TABLE clean_reconcile.loaded_records
             ADD CONSTRAINT fk_clean_reconcile_loaded_matched_company
             FOREIGN KEY (matched_company_id) REFERENCES registry_sync.companies(id);

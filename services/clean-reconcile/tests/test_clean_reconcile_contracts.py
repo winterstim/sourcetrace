@@ -1,3 +1,4 @@
+import inspect
 import json
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -7,10 +8,12 @@ import psycopg
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from clean_reconcile import loader, matcher, models, runner, stager, validator
 from clean_reconcile.config import CleanReconcileSettings
 from clean_reconcile.matcher import reconcile_rows
-from clean_reconcile.models import MatchDecision, RegistryEntry, ValidatedRow
-from llm_adapter import LLMRequest, LLMResponse, TokenUsage
+from clean_reconcile.models import EntityMatchDecision, RegistryEntry, ValidatedRow
+from clean_reconcile.schemas import get_schema, list_schemas
+from llm_adapter import LLMAdapterSettings, LLMRequest, LLMResponse, TokenUsage
 from sourcetrace_platform.db import get_connection
 
 
@@ -87,7 +90,16 @@ def test_contract_unique_fk_and_check_constraints(
     now = datetime.now(UTC)
 
     with get_connection("clean_reconcile", settings=clean_reconcile_env) as conn:
-        # Invalid source_format violates CHECK constraint.
+        fk_row = conn.execute(
+            """
+            SELECT 1
+            FROM pg_constraint
+            WHERE conname = 'fk_clean_reconcile_loaded_matched_company'
+              AND conrelid = 'clean_reconcile.loaded_records'::regclass
+            """
+        ).fetchone()
+        assert fk_row == (1,)
+
         with pytest.raises(psycopg.errors.CheckViolation):
             conn.execute(
                 """
@@ -101,7 +113,6 @@ def test_contract_unique_fk_and_check_constraints(
             )
         conn.rollback()
 
-        # Insert valid parent batch.
         conn.execute(
             """
             INSERT INTO clean_reconcile.batches (
@@ -114,7 +125,6 @@ def test_contract_unique_fk_and_check_constraints(
         )
         conn.commit()
 
-        # FK violation on unknown matched_company_id.
         with pytest.raises(psycopg.errors.ForeignKeyViolation):
             conn.execute(
                 """
@@ -130,7 +140,6 @@ def test_contract_unique_fk_and_check_constraints(
             )
         conn.rollback()
 
-        # UNIQUE(batch_id, source_row_num) on loaded_records.
         conn.execute(
             """
             INSERT INTO clean_reconcile.loaded_records (
@@ -160,7 +169,6 @@ def test_contract_unique_fk_and_check_constraints(
             )
         conn.rollback()
 
-        # UNIQUE(batch_id, source_row_num) on quarantined_records.
         conn.execute(
             """
             INSERT INTO clean_reconcile.quarantined_records (
@@ -184,38 +192,42 @@ def test_contract_unique_fk_and_check_constraints(
         conn.rollback()
 
 
-def test_contract_match_decision_and_zero_pii_llm_payload(
+def test_contract_entity_match_decision_and_zero_pii_llm_payload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # MatchDecision forbids extra fields and enforces confidence bounds.
     with pytest.raises(ValidationError):
-        MatchDecision.model_validate(
+        EntityMatchDecision.model_validate(
             {
-                "selected_company_id": 1,
+                "selected_entity_id": 1,
                 "confidence": 1.5,
                 "rationale": "out of bounds",
             }
         )
     with pytest.raises(ValidationError):
-        MatchDecision.model_validate(
+        EntityMatchDecision.model_validate(
             {
-                "selected_company_id": 1,
+                "selected_entity_id": 1,
                 "confidence": 0.9,
                 "rationale": "ok",
                 "extra_field": "forbidden",
             }
         )
 
-    captured_requests: list[LLMRequest[MatchDecision]] = []
+    captured_requests: list[LLMRequest[EntityMatchDecision]] = []
 
-    def _fake_call(request: LLMRequest[MatchDecision]) -> LLMResponse[MatchDecision]:
+    def _fake_call(
+        request: LLMRequest[EntityMatchDecision],
+        *,
+        settings: LLMAdapterSettings | None = None,
+    ) -> LLMResponse[EntityMatchDecision]:
+        assert isinstance(settings, LLMAdapterSettings)
         captured_requests.append(request)
-        decision = MatchDecision(
-            selected_company_id=4,
+        decision = EntityMatchDecision(
+            selected_entity_id=4,
             confidence=0.90,
             rationale="Best match",
         )
-        return LLMResponse[MatchDecision](
+        return LLMResponse[EntityMatchDecision](
             parsed=decision,
             raw_text=decision.model_dump_json(),
             provider=request.provider,
@@ -238,7 +250,7 @@ def test_contract_match_decision_and_zero_pii_llm_payload(
 
     row_with_pii_in_raw = ValidatedRow(
         source_row_num=1,
-        raw_company_name="Pinnacle Cloud",
+        raw_label="Pinnacle Cloud",
         amount_minor_units=10000,
         currency="USD",
         txn_date=date(2026, 1, 5),
@@ -269,6 +281,7 @@ def test_contract_match_decision_and_zero_pii_llm_payload(
     reconcile_rows(
         [row_with_pii_in_raw],
         registry,
+        schema=get_schema("company_ledger"),
         batch_id=uuid4(),
         run_id=uuid4(),
         settings=cfg,
@@ -280,8 +293,28 @@ def test_contract_match_decision_and_zero_pii_llm_payload(
         assert pii_value not in full_prompt_text
 
     payload = json.loads(captured_requests[0].messages[1].content)
-    assert set(payload.keys()) == {"raw_company_name", "candidates"}
-    assert payload["raw_company_name"] == "Pinnacle Cloud"
+    assert set(payload.keys()) == {"raw_label", "candidates"}
+    assert payload["raw_label"] == "Pinnacle Cloud"
     assert len(payload["candidates"]) <= 5
     for cand in payload["candidates"]:
-        assert set(cand.keys()) == {"company_id", "legal_name", "jurisdiction"}
+        assert set(cand.keys()) == {"entity_id", "canonical_name", "context"}
+
+
+def test_contract_core_modules_are_domain_free() -> None:
+    assert "company_ledger" in list_schemas()
+    with pytest.raises(ValueError, match="Unknown reconciliation schema"):
+        get_schema("nonexistent_schema")
+
+    forbidden_terms = (
+        "raw_company_name",
+        "matched_company_id",
+        "selected_company_id",
+        "company_id",
+        "registry_sync.companies",
+        "_LEGAL_SUFFIXES",
+        "_COMPANY_KEYS",
+    )
+    for module in (models, stager, validator, matcher, loader, runner):
+        src = inspect.getsource(module)
+        for term in forbidden_terms:
+            assert term not in src, f"Domain term {term!r} found in {module.__name__}"

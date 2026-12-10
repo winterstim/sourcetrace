@@ -1,10 +1,7 @@
 import base64
 import copy
-import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from typing import Any, cast
 
 import anthropic
@@ -34,9 +31,9 @@ from llm_adapter.models import (
     RateLimitError,
 )
 from sourcetrace_platform.config import collect_secret_values
+from sourcetrace_platform.http import parse_retry_after
 from sourcetrace_platform.logging import redact_secrets
 
-_MAX_RETRY_AFTER_SECONDS = 60.0
 _MAX_MUSE_SCHEMA_DEPTH = 16
 _MAX_MUSE_SCHEMA_NODES = 500
 _FORBIDDEN_ROOT_COMBINATORS = ("anyOf", "oneOf", "allOf")
@@ -171,26 +168,6 @@ class _Httpx2AsyncBridge(httpx2.AsyncBaseTransport):
             headers=list(resp.headers.raw),
             content=resp.content,
         )
-
-
-def parse_retry_after(header_value: str | None) -> float | None:
-    """Parse a numeric or HTTP-date Retry-After header into clamped seconds."""
-    if not header_value:
-        return None
-    stripped = header_value.strip()
-    try:
-        seconds = float(stripped)
-    except ValueError:
-        try:
-            retry_dt = parsedate_to_datetime(stripped)
-        except (TypeError, ValueError):
-            return None
-        if retry_dt.tzinfo is None:
-            retry_dt = retry_dt.replace(tzinfo=UTC)
-        seconds = (retry_dt - datetime.now(UTC)).total_seconds()
-    if not math.isfinite(seconds):
-        return None
-    return max(0.0, min(seconds, _MAX_RETRY_AFTER_SECONDS))
 
 
 def _acquire_sync_http_client(

@@ -161,8 +161,10 @@ def test_golden_bench_fixtures_contract_and_size(tmp_path: Path) -> None:
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["golden_set_id"] == "v1.0"
-    docs = manifest["docs"]
+    parsed_manifest = IngestManifest.model_validate(manifest)
+    docs = manifest["documents"]
     assert len(docs) == 10
+    assert len(parsed_manifest.documents) == 10
 
     synthetic_count = sum(1 for d in docs if d["doc_type"] == "synthetic_invoice")
     edgar_count = sum(1 for d in docs if d["doc_type"] == "sec_filing")
@@ -184,8 +186,10 @@ def test_golden_bench_fixtures_contract_and_size(tmp_path: Path) -> None:
         assert truth.doc_id == entry["doc_id"]
 
         for field_name, exp in entry["expected_fields"].items():
-            assert exp["expected_page"] == truth.expected_fields[field_name].page_num
-            assert tuple(exp["bbox_norm"]) == truth.expected_fields[field_name].bbox_norm
+            assert "expected_page" not in exp
+            validated_exp = ExpectedFieldTruth.model_validate(exp)
+            assert validated_exp.page_num == truth.expected_fields[field_name].page_num
+            assert validated_exp.bbox_norm == truth.expected_fields[field_name].bbox_norm
 
         parsed = parse_document(doc_path, entry["doc_id"], cache_dir=cache_dir)
         assert parsed.page_count == entry["page_count"]
@@ -193,11 +197,12 @@ def test_golden_bench_fixtures_contract_and_size(tmp_path: Path) -> None:
 
 def test_contract_golden_manifest_and_truth_schemas() -> None:
     manifest = json.loads((_GOLDEN_DIR / "manifest.json").read_text(encoding="utf-8"))
-    assert {"golden_set_id", "docs"}.issubset(manifest.keys())
+    assert {"golden_set_id", "documents"}.issubset(manifest.keys())
     assert isinstance(manifest["golden_set_id"], str) and manifest["golden_set_id"]
-    assert isinstance(manifest["docs"], list) and len(manifest["docs"]) >= 10
+    assert isinstance(manifest["documents"], list) and len(manifest["documents"]) >= 10
+    IngestManifest.model_validate(manifest)
 
-    for doc_entry in manifest["docs"]:
+    for doc_entry in manifest["documents"]:
         for key in ("doc_id", "doc_type", "file_path", "locale_hint", "expected_fields"):
             assert key in doc_entry, f"Missing {key!r} in golden manifest entry"
         assert doc_entry["doc_type"] in ("sec_filing", "synthetic_invoice")
@@ -206,7 +211,8 @@ def test_contract_golden_manifest_and_truth_schemas() -> None:
             assert "value" in exp, f"Missing value for {field_name}"
             assert exp["value_type"] in ("number", "currency", "date", "string")
             assert "currency" in exp
-            assert isinstance(exp["expected_page"], int) and exp["expected_page"] >= 1
+            assert isinstance(exp["page_num"], int) and exp["page_num"] >= 1
+            assert "expected_page" not in exp
 
         truth_raw = json.loads(
             (_REPO_ROOT / doc_entry["ground_truth_path"]).read_text(encoding="utf-8")

@@ -1,8 +1,11 @@
 {
   "golden_set_id": "v1.0",
+  "run_id": "788c1241-e15b-5bbe-9320-1d12b32f357c",
+  "doc_source": "all",
+  "status": "completed",
   "seed": 202601,
   "generated_at": "2026-12-09T00:00:00Z",
-  "docs": [
+  "documents": [
     {
       "doc_id": "45bed9bca68f0ca5389d5b5e3dae2ffd8fc490ec1c3cb26e318c0cb80f9c3829",
       "doc_type": "synthetic_invoice",
@@ -17,7 +20,6 @@
           "value": "Jones LLC",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -30,7 +32,6 @@
           "value": "INV-2026-1005",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -43,7 +44,6 @@
           "value": "2026-02-17",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -56,7 +56,6 @@
           "value": "2026-04-03",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -69,7 +68,6 @@
           "value": 8160.25,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -82,7 +80,6 @@
           "value": 652.82,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.833735,
@@ -95,7 +92,6 @@
           "value": 8813.07,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.811477,
@@ -108,7 +104,6 @@
           "value": "USD",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.86075,
@@ -133,7 +128,6 @@
           "value": "Cook-Kelly",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -146,7 +140,6 @@
           "value": "INV-2026-1021",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -159,7 +152,6 @@
           "value": "2026-07-02",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -172,7 +164,6 @@
           "value": "2026-07-17",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -185,7 +176,6 @@
           "value": 17464.25,
           "value_type": "currency",
           "currency": "GBP",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.808752,
@@ -198,7 +188,6 @@
           "value": 3492.85,
           "value_type": "currency",
           "currency": "GBP",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.818745,
@@ -211,7 +200,6 @@
           "value": 20957.1,
           "value_type": "currency",
           "currency": "GBP",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.800575,
@@ -224,7 +212,6 @@
           "value": "GBP",
           "value_type": "string",
           "currency": null,
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.859743,
@@ -249,7 +236,6 @@
           "value": "Roskoth GmbH & Co. KG",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -262,7 +248,6 @@
           "value": "INV-2026-1035",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -275,7 +260,6 @@
           "value": "2026-10-28",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -288,7 +272,6 @@
           "value": "2026-11-27",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -301,7 +284,6 @@
           "value": 7507.75,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -314,7 +296,6 @@
           "value": 1426.47,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -327,7 +308,6 @@
           "value": 8934.22,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.811477,
@@ -340,7 +320,6 @@
           "value": "EUR",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.86075,
@@ -365,7 +344,6 @@
           "value": "Smith Ltd",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -378,7 +356,6 @@
           "value": "INV-2026-1054",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -391,7 +368,6 @@
           "value": "2026-03-31",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.806775,
@@ -404,7 +380,6 @@
           "value": "2026-04-30",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.806775,
@@ -417,7 +392,6 @@
           "value": 3775.5,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -430,7 +404,6 @@
           "value": 755.1,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.833735,
@@ -443,7 +416,6 @@
           "value": 4530.6,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.811477,
@@ -456,7 +428,6 @@
           "value": "EUR",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.86075,
@@ -481,7 +452,6 @@
           "value": "Miller, Garza and Carey",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -494,7 +464,6 @@
           "value": "INV-2026-1070",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -507,7 +476,6 @@
           "value": "2026-02-22",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.806775,
@@ -520,7 +488,6 @@
           "value": "2026-04-08",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.806775,
@@ -533,7 +500,6 @@
           "value": 11520.25,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.808752,
@@ -546,7 +512,6 @@
           "value": 921.62,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.833735,
@@ -559,7 +524,6 @@
           "value": 12441.87,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.800575,
@@ -572,7 +536,6 @@
           "value": "USD",
           "value_type": "string",
           "currency": null,
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.86075,
@@ -597,7 +560,6 @@
           "value": "Ernst",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -610,7 +572,6 @@
           "value": "INV-2026-1089",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -623,7 +584,6 @@
           "value": "2026-03-20",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.806775,
@@ -636,7 +596,6 @@
           "value": "2026-04-19",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.806775,
@@ -649,7 +608,6 @@
           "value": 6529.0,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -662,7 +620,6 @@
           "value": 1240.51,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -675,7 +632,6 @@
           "value": 7769.51,
           "value_type": "currency",
           "currency": "EUR",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.811477,
@@ -688,7 +644,6 @@
           "value": "EUR",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.86075,
@@ -713,7 +668,6 @@
           "value": "Ponce-Chaney",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -726,7 +680,6 @@
           "value": "INV-2026-1110",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -739,7 +692,6 @@
           "value": "2026-02-03",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -752,7 +704,6 @@
           "value": "2026-03-20",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -765,7 +716,6 @@
           "value": 9368.5,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.818745,
@@ -778,7 +728,6 @@
           "value": 749.48,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.833735,
@@ -791,7 +740,6 @@
           "value": 10117.98,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.800575,
@@ -804,7 +752,6 @@
           "value": "USD",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.86075,
@@ -829,7 +776,6 @@
           "value": "Anderson, Doyle and Marshall",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.088235,
@@ -842,7 +788,6 @@
           "value": "INV-2026-1124",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.776812,
@@ -855,7 +800,6 @@
           "value": "2026-06-10",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -868,7 +812,6 @@
           "value": "2026-07-25",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.808752,
@@ -881,7 +824,6 @@
           "value": 7518.0,
           "value_type": "currency",
           "currency": "GBP",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.818745,
@@ -894,7 +836,6 @@
           "value": 1503.6,
           "value_type": "currency",
           "currency": "GBP",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.818745,
@@ -907,7 +848,6 @@
           "value": 9021.6,
           "value_type": "currency",
           "currency": "GBP",
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.811477,
@@ -920,7 +860,6 @@
           "value": "GBP",
           "value_type": "string",
           "currency": null,
-          "expected_page": 2,
           "page_num": 2,
           "bbox_norm": [
             0.859743,
@@ -945,20 +884,18 @@
           "value": "Meridian Orbital Technologies Inc.",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.27246,
-            0.022182,
+            0.153091,
             0.975915,
-            0.061455
+            0.192364
           ]
         },
         "cik": {
           "value": "0000900001",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.3464,
@@ -971,7 +908,6 @@
           "value": "2026-02-24",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.5576,
@@ -984,7 +920,6 @@
           "value": 482500000.0,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.0584,
@@ -997,7 +932,6 @@
           "value": 74125000.0,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.0584,
@@ -1022,7 +956,6 @@
           "value": "Kestrel Infrastructure Holdings Corp.",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.245098,
@@ -1035,7 +968,6 @@
           "value": "0000900002",
           "value_type": "string",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.245098,
@@ -1048,7 +980,6 @@
           "value": "2026-05-12",
           "value_type": "date",
           "currency": null,
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.245098,
@@ -1061,7 +992,6 @@
           "value": 128450000.0,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.359477,
@@ -1074,7 +1004,6 @@
           "value": 34900000.0,
           "value_type": "currency",
           "currency": "USD",
-          "expected_page": 1,
           "page_num": 1,
           "bbox_norm": [
             0.359477,

@@ -22,6 +22,10 @@ dev = [
     "core-verify",
 ]
 
+[tool.uv.sources]
+core-verify = { workspace = true }
+platform = { workspace = true }
+
 [build-system]
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"

@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -6,6 +7,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 import duckdb
 import psycopg
+from psycopg import sql
 
 from clean_reconcile.models import (
     BatchProof,
@@ -14,10 +16,20 @@ from clean_reconcile.models import (
     QuarantinedRow,
     SourceFormat,
 )
+from clean_reconcile.schemas.base import ReconciliationSchema
+
+_SQL_IDENT_PART_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 
 class ConservationProofError(RuntimeError):
     """Raised when the 3-layer row conservation invariant fails."""
+
+
+def _parse_qualified_table(table_name: str) -> sql.Composed:
+    parts = table_name.split(".")
+    if not 1 <= len(parts) <= 2 or any(not _SQL_IDENT_PART_RE.fullmatch(part) for part in parts):
+        raise ValueError(f"Invalid qualified table name: {table_name!r}")
+    return sql.SQL(".").join(sql.Identifier(part) for part in parts)
 
 
 def compute_batch_id(source_sha256: str, schema_version: str) -> UUID:
@@ -89,20 +101,21 @@ def verify_python_partition(
 def _verify_sql_conservation(
     conn: psycopg.Connection[Any],
     *,
+    loaded_table: sql.Composed,
     batch_id: UUID,
     source_rows: int,
     expected_loaded: int,
     expected_quarantined: int,
 ) -> None:
-    row = conn.execute(
+    query = sql.SQL(
         """
         WITH all_nums AS (
-            SELECT source_row_num FROM clean_reconcile.loaded_records WHERE batch_id = %s
+            SELECT source_row_num FROM {loaded_table} WHERE batch_id = %s
             UNION ALL
             SELECT source_row_num FROM clean_reconcile.quarantined_records WHERE batch_id = %s
         )
         SELECT
-            (SELECT COUNT(*) FROM clean_reconcile.loaded_records WHERE batch_id = %s)
+            (SELECT COUNT(*) FROM {loaded_table} WHERE batch_id = %s)
                 AS loaded_cnt,
             (SELECT COUNT(*) FROM clean_reconcile.quarantined_records WHERE batch_id = %s)
                 AS quarantined_cnt,
@@ -110,9 +123,9 @@ def _verify_sql_conservation(
             (SELECT COUNT(DISTINCT source_row_num) FROM all_nums) AS distinct_cnt,
             (SELECT COALESCE(MIN(source_row_num), 0) FROM all_nums) AS min_row,
             (SELECT COALESCE(MAX(source_row_num), 0) FROM all_nums) AS max_row
-        """,
-        (batch_id, batch_id, batch_id, batch_id),
-    ).fetchone()
+        """
+    ).format(loaded_table=loaded_table)
+    row = conn.execute(query, (batch_id, batch_id, batch_id, batch_id)).fetchone()
     if row is None:
         raise ConservationProofError("SQL conservation verification returned no result")
 
@@ -137,40 +150,6 @@ def _verify_sql_conservation(
             f"expected=({expected_loaded}, {expected_quarantined}, {source_rows}), "
             f"actual_loaded={loaded_cnt}, actual_quarantined={quarantined_cnt}, "
             f"total={total_cnt}, distinct={distinct_cnt}, min={min_row}, max={max_row}"
-        )
-
-
-def _insert_loaded_records(conn: psycopg.Connection[Any], loaded: list[LoadedRecord]) -> None:
-    if not loaded:
-        return
-    now = datetime.now(UTC)
-    params = [
-        (
-            rec.record_id,
-            rec.batch_id,
-            rec.source_row_num,
-            rec.raw_company_name,
-            rec.matched_company_id,
-            rec.match_method,
-            rec.match_score,
-            rec.amount_minor_units,
-            rec.currency,
-            rec.txn_date,
-            rec.source_pointer,
-            now,
-        )
-        for rec in loaded
-    ]
-    with conn.cursor() as cur:
-        cur.executemany(
-            """
-            INSERT INTO clean_reconcile.loaded_records (
-                record_id, batch_id, source_row_num, raw_company_name,
-                matched_company_id, match_method, match_score,
-                amount_minor_units, currency, txn_date, source_pointer, loaded_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            params,
         )
 
 
@@ -311,6 +290,7 @@ def build_quarantine_summary(quarantined: list[QuarantinedRow]) -> dict[str, int
 def persist_reconciled_batch(
     conn: psycopg.Connection[Any],
     *,
+    schema: ReconciliationSchema,
     batch_id: UUID,
     run_id: UUID,
     source_uri: str,
@@ -326,6 +306,7 @@ def persist_reconciled_batch(
     started_at: datetime,
 ) -> BatchProof:
     """Persist a batch idempotently inside a transaction with 3-layer conservation proof."""
+    loaded_table = _parse_qualified_table(schema.loaded_table_name)
     _ensure_idle_transaction(conn)
     try:
         verify_python_partition(source_rows, loaded, quarantined)
@@ -357,6 +338,7 @@ def persist_reconciled_batch(
         llm_calls=llm_calls,
         llm_cost_usd=llm_cost_usd,
     )
+    batch_status = "partial" if source_rows > 0 and len(loaded) == 0 else "completed"
 
     try:
         with conn.transaction():
@@ -377,7 +359,7 @@ def persist_reconciled_batch(
                 finished_at=None,
             )
             conn.execute(
-                "DELETE FROM clean_reconcile.loaded_records WHERE batch_id = %s",
+                sql.SQL("DELETE FROM {} WHERE batch_id = %s").format(loaded_table),
                 (batch_id,),
             )
             conn.execute(
@@ -389,11 +371,12 @@ def persist_reconciled_batch(
                 (batch_id,),
             )
 
-            _insert_loaded_records(conn, loaded)
+            schema.write_loaded_records(conn, batch_id, run_id, loaded)
             _insert_quarantined_records(conn, batch_id=batch_id, quarantined=quarantined)
 
             _verify_sql_conservation(
                 conn,
+                loaded_table=loaded_table,
                 batch_id=batch_id,
                 source_rows=source_rows,
                 expected_loaded=len(loaded),
@@ -415,11 +398,11 @@ def persist_reconciled_batch(
                 SET loaded_rows = %s,
                     quarantined_rows = %s,
                     conservation_verified = TRUE,
-                    status = 'completed',
+                    status = %s,
                     finished_at = %s
                 WHERE batch_id = %s
                 """,
-                (len(loaded), len(quarantined), finished_at, batch_id),
+                (len(loaded), len(quarantined), batch_status, finished_at, batch_id),
             )
     except (ConservationProofError, psycopg.Error):
         _record_failed_batch(

@@ -29,17 +29,17 @@ class CandidateEntity(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    company_id: int
-    legal_name: str
-    jurisdiction: str
+    entity_id: int
+    canonical_name: str
+    context: str
 
 
-class MatchDecision(BaseModel):
+class EntityMatchDecision(BaseModel):
     """Structured tie-breaker decision returned by llm-adapter."""
 
     model_config = ConfigDict(extra="forbid")
 
-    selected_company_id: int | None = None
+    selected_entity_id: int | None = None
     confidence: float = Field(ge=0.0, le=1.0)
     rationale: str = Field(min_length=1)
 
@@ -117,7 +117,7 @@ class StagingOutcome:
 @dataclass(slots=True)
 class ValidatedRow:
     source_row_num: int
-    raw_company_name: str
+    raw_label: str
     amount_minor_units: int
     currency: str
     txn_date: date
@@ -142,10 +142,10 @@ class ValidationOutcome:
 
 @dataclass(slots=True)
 class RegistryEntry:
-    company_id: int
-    legal_name: str
+    entity_id: int
+    canonical_name: str
     normalized_name: str
-    jurisdiction: str
+    context: str = ""
 
 
 @dataclass(slots=True)
@@ -153,8 +153,8 @@ class LoadedRecord:
     record_id: UUID
     batch_id: UUID
     source_row_num: int
-    raw_company_name: str
-    matched_company_id: int
+    raw_label: str
+    matched_entity_id: int
     match_method: MatchMethod
     match_score: Decimal
     amount_minor_units: int

@@ -9,6 +9,7 @@ class CleanReconcileSettings(BasePlatformSettings):
 
     llm_provider: ProviderName = "openai"
     llm_model: str = "gpt-4o-mini"
+    schema_name: str = "company_ledger"
     schema_version: str = "v1"
     default_locale: str = "en_GB"
     max_input_bytes: int = 50 * 1024 * 1024

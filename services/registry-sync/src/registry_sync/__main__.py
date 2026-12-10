@@ -5,12 +5,11 @@ from collections.abc import Sequence
 from datetime import date
 
 from registry_sync.config import RegistrySyncSettings
-from registry_sync.models import RegistrySyncError, SyncSummary
+from registry_sync.models import RegistrySyncError
 from registry_sync.runner import run_sync
 from registry_sync.sources import SOURCE_REGISTRY
 from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.logging import configure_logging, redact_secrets
-from sourcetrace_platform.runs import track_run
 
 
 def _parse_iso_date(raw: str) -> date:
@@ -73,41 +72,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _execute_sync(args: argparse.Namespace, settings: RegistrySyncSettings) -> int:
     secrets = collect_secret_values(settings)
-    summary: SyncSummary | None = None
     try:
-        with track_run("registry_sync", trigger="cli", settings=settings) as run_ctx:
-            summary = run_sync(
-                source=args.source,
-                since=args.since,
-                ciks=args.cik,
-                company_numbers=args.company_number,
-                dry_run=args.dry_run,
-                settings=settings,
-                run_id=run_ctx.run_id,
+        summary = run_sync(
+            source=args.source,
+            since=args.since,
+            ciks=args.cik,
+            company_numbers=args.company_number,
+            dry_run=args.dry_run,
+            settings=settings,
+            trigger="cli",
+        )
+        if summary.status == "failed":
+            raise RegistrySyncError(
+                summary.error_summary or "All requested registry-sync entities failed"
             )
-            run_ctx.set_metric("source", summary.source)
-            run_ctx.set_metric("dry_run", bool(args.dry_run))
-            run_ctx.set_metric("entities_requested", summary.entities_requested)
-            run_ctx.set_metric("entities_succeeded", summary.entities_succeeded)
-            run_ctx.set_metric("entities_skipped_unchanged", summary.entities_skipped_unchanged)
-            run_ctx.set_metric("entities_failed", summary.entities_failed)
-            run_ctx.set_metric("facts_upserted", summary.facts_upserted)
-            run_ctx.set_metric("requests_made", summary.requests_made)
-            run_ctx.set_metric("rate_limit_429_count", summary.rate_limit_429_count)
-            run_ctx.set_metric("duration_ms", summary.duration_ms)
-
-            if summary.status == "failed":
-                raise RegistrySyncError(
-                    summary.error_summary or "All requested registry-sync entities failed"
-                )
-            if summary.status == "partial":
-                run_ctx.mark_partial()
     except (RegistrySyncError, ValueError) as exc:
         scrubbed = redact_secrets(str(exc), secrets)
         print(json.dumps({"error": type(exc).__name__, "detail": scrubbed}), file=sys.stderr)
         return 1
 
-    assert summary is not None
     payload = {
         "run_id": str(summary.run_id),
         "source": summary.source,

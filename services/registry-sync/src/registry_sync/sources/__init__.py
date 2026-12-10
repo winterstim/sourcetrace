@@ -62,24 +62,19 @@ _CLIENT_TELEMETRY: WeakKeyDictionary[RateLimitedClient, HttpTelemetry] = WeakKey
 
 
 def attach_client_telemetry(client: RateLimitedClient) -> HttpTelemetry:
-    """Attach a wire-level response hook to a RateLimitedClient when supported."""
+    """Attach a wire-level response hook to a RateLimitedClient."""
     telemetry = _CLIENT_TELEMETRY.get(client)
     if telemetry is not None:
         return telemetry
     telemetry = HttpTelemetry()
     _CLIENT_TELEMETRY[client] = telemetry
-    inner = getattr(client, "_client", None)
-    event_hooks = getattr(inner, "event_hooks", None)
-    if isinstance(event_hooks, dict):
-        response_hooks = event_hooks.setdefault("response", [])
-        if isinstance(response_hooks, list):
 
-            def _on_response(response: httpx.Response) -> None:
-                telemetry.requests_made += 1
-                if response.status_code == 429:
-                    telemetry.rate_limit_429_count += 1
+    def _on_response(response: httpx.Response) -> None:
+        telemetry.requests_made += 1
+        if response.status_code == 429:
+            telemetry.rate_limit_429_count += 1
 
-            response_hooks.append(_on_response)
+    client.add_response_hook(_on_response)
     return telemetry
 
 

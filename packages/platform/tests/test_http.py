@@ -7,7 +7,7 @@ import pytest
 import respx
 
 from sourcetrace_platform import http as http_mod
-from sourcetrace_platform.http import RateLimitedClient
+from sourcetrace_platform.http import RateLimitedClient, parse_retry_after
 
 
 @pytest.mark.parametrize(
@@ -274,3 +274,26 @@ def test_rate_limited_client_does_not_follow_redirects() -> None:
     assert exc_info.value.response.status_code == 302
     assert exc_info.value.response.headers["location"] == "https://other.example.com/leak"
     assert redirect_route.call_count == 1
+
+
+def test_parse_retry_after_and_response_hook() -> None:
+    assert parse_retry_after(None) is None
+    assert parse_retry_after("2.5") == 2.5
+    assert parse_retry_after("-3") == 0.0
+    assert parse_retry_after("999") == 60.0
+    assert parse_retry_after("not-a-date") is None
+
+    seen_statuses: list[int] = []
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get("https://api.example.com/hook").mock(
+            side_effect=[
+                httpx.Response(429, headers={"Retry-After": "0"}),
+                httpx.Response(200, text="ok"),
+            ]
+        )
+        with RateLimitedClient(max_rps=1000.0, max_retries=2) as client:
+            client.add_response_hook(lambda resp: seen_statuses.append(resp.status_code))
+            resp = client.get("https://api.example.com/hook")
+
+    assert resp.status_code == 200
+    assert seen_statuses == [429, 200]

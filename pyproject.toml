@@ -17,6 +17,7 @@ dev = [
 
 [tool.uv.sources]
 core-verify = { workspace = true }
+llm-adapter = { workspace = true }
 platform = { workspace = true }
 
 [tool.uv.workspace]
@@ -58,5 +59,15 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
-module = ["pytesseract", "pandas"]
+module = [
+    "pytesseract",
+    "pandas",
+    "reportlab",
+    "yaml",
+    "openpyxl",
+    "gspread",
+    "google-auth",
+    "jinja2",
+    "mcp",
+]
 ignore_missing_imports = true

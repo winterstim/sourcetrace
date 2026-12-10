@@ -15,13 +15,14 @@ from clean_reconcile.models import (
     ValidatedRow,
     ValidationOutcome,
 )
+from clean_reconcile.schemas.base import ReconciliationSchema
 
 _PG_BIGINT_MIN = -(2**63)
 _PG_BIGINT_MAX = 2**63 - 1
 
 _CURRENCY_SYMBOLS = frozenset({"$", "£", "€", "¥"})
 _US_NUM_RE = re.compile(r"^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$")
-_EU_NUM_RE = re.compile(r"^\d{1,3}(?:\.\d{3})+,\d{1,2}$")
+_EU_NUM_RE = re.compile(r"^(?:\d{1,3}(?:\.\d{3})+|\d+),\d{1,2}$")
 _DMY_MDY_RE = re.compile(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$")
 _ISO_SLASH_RE = re.compile(r"^(\d{4})/(\d{1,2})/(\d{1,2})$")
 
@@ -195,12 +196,6 @@ ISO_4217_CODES: frozenset[str] = frozenset(
     }
 )
 
-_COMPANY_KEYS = ("company_name", "entity_name")
-_DATE_KEYS = ("txn_date", "date")
-_AMOUNT_KEYS = ("amount",)
-_CURRENCY_KEYS = ("currency",)
-_POINTER_KEYS = ("source_pointer",)
-
 _REASON_PRIORITY: dict[ReasonCode, int] = {
     "SCHEMA_TYPE_ERROR": 0,
     "MISSING_REQUIRED_FIELD": 1,
@@ -211,33 +206,6 @@ _REASON_PRIORITY: dict[ReasonCode, int] = {
     "NO_REGISTRY_MATCH": 6,
     "AMBIGUOUS_MATCH_UNRESOLVED": 7,
 }
-
-_VALIDATION_SCHEMA = pa.DataFrameSchema(
-    columns={
-        "source_row_num": pa.Column(int, checks=[pa.Check.ge(1)], nullable=False),
-        "raw_company_name": pa.Column(
-            str,
-            checks=[pa.Check.str_length(min_value=1)],
-            nullable=False,
-        ),
-        "currency": pa.Column(
-            str,
-            checks=[
-                pa.Check.str_matches(r"^[A-Z]{3}\Z"),
-                pa.Check.isin(sorted(ISO_4217_CODES)),
-            ],
-            nullable=False,
-        ),
-        "amount_minor_units": pa.Column("Int64", nullable=False),
-        "txn_date": pa.Column(pa.DateTime, nullable=False),
-        "source_pointer": pa.Column(
-            str,
-            checks=[pa.Check.str_length(min_value=1)],
-            nullable=False,
-        ),
-    },
-    strict=False,
-)
 
 
 def _is_dayfirst_locale(locale_hint: str) -> bool:
@@ -260,14 +228,14 @@ def _is_missing_scalar(value: object) -> bool:
     return isinstance(value, str) and not value.strip()
 
 
-def normalize_company_name(raw: object) -> tuple[str | None, tuple[ReasonCode, str] | None]:
-    """Validate and trim a raw entity name without coercing non-string types."""
+def normalize_label(raw: object) -> tuple[str | None, tuple[ReasonCode, str] | None]:
+    """Validate and trim a raw entity label without coercing non-string types."""
     if _is_missing_scalar(raw):
-        return None, ("MISSING_REQUIRED_FIELD", "Missing required entity name")
+        return None, ("MISSING_REQUIRED_FIELD", "Missing required entity label")
     if not isinstance(raw, str):
         return None, (
             "SCHEMA_TYPE_ERROR",
-            f"Entity name must be a string, got {type(raw).__name__}",
+            f"Entity label must be a string, got {type(raw).__name__}",
         )
     return raw.strip(), None
 
@@ -450,7 +418,7 @@ def _column_fallback_reason(column: str, check_name: str) -> ReasonCode:
         return "INVALID_AMOUNT"
     if column == "txn_date":
         return "INVALID_DATE"
-    if column in {"raw_company_name", "source_pointer"}:
+    if column in {"raw_label", "source_pointer"}:
         return "MISSING_REQUIRED_FIELD"
     return "SCHEMA_TYPE_ERROR"
 
@@ -458,7 +426,7 @@ def _column_fallback_reason(column: str, check_name: str) -> ReasonCode:
 @dataclass(slots=True)
 class _ParsedRow:
     source_row_num: int
-    raw_company_name: str | None
+    raw_label: str | None
     currency: str | None
     amount_minor_units: int | None
     txn_date: object
@@ -468,6 +436,7 @@ class _ParsedRow:
 def validate_staged_rows(
     duck_conn: duckdb.DuckDBPyConnection,
     *,
+    schema: ReconciliationSchema,
     locale_hint: str = "en_GB",
 ) -> ValidationOutcome:
     """Pull staged rows from DuckDB, normalize fields, and validate via lazy Pandera schema."""
@@ -531,15 +500,16 @@ def validate_staged_rows(
         raw_payloads[row_num] = payload
         df_idx = len(parsed_records)
 
-        _, raw_company = _lookup_field(payload, _COMPANY_KEYS)
-        _, raw_date = _lookup_field(payload, _DATE_KEYS)
-        _, raw_amount = _lookup_field(payload, _AMOUNT_KEYS)
-        _, raw_currency = _lookup_field(payload, _CURRENCY_KEYS)
-        _, raw_pointer = _lookup_field(payload, _POINTER_KEYS)
+        aliases = schema.column_aliases
+        _, raw_label_input = _lookup_field(payload, aliases.label)
+        _, raw_date = _lookup_field(payload, aliases.txn_date)
+        _, raw_amount = _lookup_field(payload, aliases.amount)
+        _, raw_currency = _lookup_field(payload, aliases.currency)
+        _, raw_pointer = _lookup_field(payload, aliases.source_pointer)
 
-        company_val, company_err = normalize_company_name(raw_company)
-        if company_err is not None:
-            pre_errors[(df_idx, "raw_company_name")] = company_err
+        label_val, label_err = normalize_label(raw_label_input)
+        if label_err is not None:
+            pre_errors[(df_idx, "raw_label")] = label_err
 
         currency_val, currency_err = normalize_currency(raw_currency)
         if currency_err is not None:
@@ -562,7 +532,7 @@ def validate_staged_rows(
         parsed_records.append(
             _ParsedRow(
                 source_row_num=row_num,
-                raw_company_name=company_val,
+                raw_label=label_val,
                 currency=currency_val,
                 amount_minor_units=amount_val,
                 txn_date=pd.Timestamp(date_val) if date_val is not None else pd.NaT,
@@ -580,8 +550,8 @@ def validate_staged_rows(
                 [r.source_row_num for r in parsed_records],
                 dtype="int64",
             ),
-            "raw_company_name": pd.Series(
-                [r.raw_company_name for r in parsed_records],
+            "raw_label": pd.Series(
+                [r.raw_label for r in parsed_records],
                 dtype="str",
             ),
             "currency": pd.Series(
@@ -603,9 +573,10 @@ def validate_staged_rows(
         }
     )
 
+    validation_schema = schema.build_validation_schema(ISO_4217_CODES)
     row_failures: dict[int, list[tuple[ReasonCode, str]]] = {}
     try:
-        _VALIDATION_SCHEMA.validate(validation_df, lazy=True)
+        validation_schema.validate(validation_df, lazy=True)
     except pa.errors.SchemaErrors as err:
         for failure in err.failure_cases.itertuples(index=False):
             raw_idx = failure.index
@@ -648,7 +619,7 @@ def validate_staged_rows(
         validated.append(
             ValidatedRow(
                 source_row_num=row_num,
-                raw_company_name=str(rec.raw_company_name),
+                raw_label=str(rec.raw_label),
                 amount_minor_units=rec.amount_minor_units,
                 currency=str(rec.currency),
                 txn_date=parsed_dates[row_num],

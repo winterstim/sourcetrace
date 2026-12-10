@@ -2,7 +2,7 @@ import math
 from collections.abc import Callable
 from pathlib import Path
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from registry_sync.models import (

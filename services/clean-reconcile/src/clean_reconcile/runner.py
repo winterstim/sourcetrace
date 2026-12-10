@@ -10,13 +10,14 @@ from clean_reconcile.loader import (
     persist_reconciled_batch,
     verify_duckdb_staging,
 )
-from clean_reconcile.matcher import fetch_registry_entries, reconcile_rows
+from clean_reconcile.matcher import reconcile_rows
 from clean_reconcile.models import CleanReconcileResult, SourceFormat
+from clean_reconcile.schemas import get_schema
 from clean_reconcile.stager import stage_file
 from clean_reconcile.validator import validate_staged_rows
 from sourcetrace_platform.db import get_connection
 from sourcetrace_platform.logging import configure_logging
-from sourcetrace_platform.runs import track_run
+from sourcetrace_platform.runs import RunStatus, track_run
 
 
 def run_reconcile(
@@ -24,12 +25,15 @@ def run_reconcile(
     source_format: SourceFormat,
     *,
     settings: CleanReconcileSettings | None = None,
+    schema_name: str | None = None,
     locale_hint: str | None = None,
     duckdb_path: Path | None = None,
     trigger: str = "cli",
 ) -> CleanReconcileResult:
     """Execute end-to-end staging, Pandera validation, entity matching, and conservation load."""
     resolved_settings = settings if settings is not None else CleanReconcileSettings()
+    resolved_schema_name = schema_name if schema_name is not None else resolved_settings.schema_name
+    schema = get_schema(resolved_schema_name)
     logger: structlog.typing.FilteringBoundLogger = configure_logging(
         "clean_reconcile",
         resolved_settings,
@@ -47,29 +51,37 @@ def run_reconcile(
         )
         try:
             verify_duckdb_staging(staging.conn, staging.source_rows)
-            validation = validate_staged_rows(staging.conn, locale_hint=resolved_locale)
+            validation = validate_staged_rows(
+                staging.conn,
+                schema=schema,
+                locale_hint=resolved_locale,
+            )
         finally:
             staging.conn.close()
 
         batch_id = compute_batch_id(staging.source_sha256, resolved_settings.schema_version)
 
         with get_connection("clean_reconcile", settings=resolved_settings) as conn:
-            registry_entries = fetch_registry_entries(conn)
-            match_outcome = reconcile_rows(
-                validation.validated,
-                registry_entries,
-                batch_id=batch_id,
-                run_id=run_ctx.run_id,
-                settings=resolved_settings,
-            )
+            registry_entries = schema.fetch_registry_entries(conn)
 
-            all_quarantined = sorted(
-                [*validation.quarantined, *match_outcome.quarantined],
-                key=lambda item: item.source_row_num,
-            )
+        match_outcome = reconcile_rows(
+            validation.validated,
+            registry_entries,
+            schema=schema,
+            batch_id=batch_id,
+            run_id=run_ctx.run_id,
+            settings=resolved_settings,
+        )
 
+        all_quarantined = sorted(
+            [*validation.quarantined, *match_outcome.quarantined],
+            key=lambda item: item.source_row_num,
+        )
+
+        with get_connection("clean_reconcile", settings=resolved_settings) as conn:
             proof = persist_reconciled_batch(
                 conn,
+                schema=schema,
                 batch_id=batch_id,
                 run_id=run_ctx.run_id,
                 source_uri=str(input_path),
@@ -89,8 +101,14 @@ def run_reconcile(
         quarantine_rate = (
             round(proof.quarantined_rows / proof.source_rows, 4) if proof.source_rows > 0 else 0.0
         )
+        final_status: RunStatus = (
+            "partial" if proof.source_rows > 0 and proof.loaded_rows == 0 else "completed"
+        )
+        if final_status == "partial":
+            run_ctx.mark_partial()
 
         run_ctx.set_metric("batch_id", str(batch_id))
+        run_ctx.set_metric("schema_name", schema.name)
         run_ctx.set_metric("source_rows", proof.source_rows)
         run_ctx.set_metric("loaded_rows", proof.loaded_rows)
         run_ctx.set_metric("quarantined_rows", proof.quarantined_rows)
@@ -104,6 +122,7 @@ def run_reconcile(
             "clean_reconcile_completed",
             batch_id=str(batch_id),
             run_id=str(run_ctx.run_id),
+            schema_name=schema.name,
             source_format=source_format,
             encoding=staging.detected_encoding,
             source_rows=proof.source_rows,
@@ -119,7 +138,7 @@ def run_reconcile(
         return CleanReconcileResult(
             batch_id=batch_id,
             run_id=run_ctx.run_id,
-            status="completed",
+            status=final_status,
             source_uri=str(input_path),
             source_format=source_format,
             source_sha256=staging.source_sha256,

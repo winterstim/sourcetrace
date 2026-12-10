@@ -202,9 +202,10 @@ def test_cli_dry_run_and_invalid_since_argument(
     with get_connection("registry_sync", settings=settings) as conn:
         counts = conn.execute(
             "SELECT (SELECT count(*) FROM registry_sync.companies), "
-            "(SELECT count(*) FROM registry_sync.sync_status)"
+            "(SELECT count(*) FROM registry_sync.sync_status), "
+            "(SELECT count(*) FROM platform.pipeline_runs)"
         ).fetchone()
-    assert counts == (0, 0)
+    assert counts == (0, 0, 0)
 
 
 def test_contract_registry_sync_postgres_schema(clean_registry_sync_db: str) -> None:
