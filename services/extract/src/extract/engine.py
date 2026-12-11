@@ -4,7 +4,7 @@ import stat
 import tempfile
 import time
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -23,6 +23,12 @@ from core_verify import (
     verify_extraction_with_scale_guard,
 )
 from core_verify.parser import MAX_HTML_BYTES, MAX_PDF_BYTES
+from extract.chunking import (
+    ChunkResult,
+    estimate_document_chars,
+    merge_chunk_results,
+    plan_chunks,
+)
 from extract.config import ExtractSettings
 from extract.doc_types import DocTypeSpec, default_output_to_candidates, get_doc_type
 from extract.errors import DocumentIntegrityError, ExtractionBudgetError
@@ -33,7 +39,8 @@ from extract.models import (
     ReviewQueueItem,
     reason_priority,
 )
-from extract.prompts import build_extraction_batches
+from extract.page_select import select_pages
+from extract.prompts import MAX_BATCH_REQUESTS, MAX_BATCH_TEXT_CHARS, build_extraction_batches
 from llm_adapter import (
     AdapterError,
     LLMRequest,
@@ -287,34 +294,27 @@ def parse_verified_document(
     return parsed_doc
 
 
-def extract_document(
+@dataclass(slots=True)
+class _ExtractionResult:
+    verified_fields: list[VerifiedField]
+    rejected_fields: list[RejectedField]
+    doc_status: RunStatus
+    token_input: int = 0
+    token_output: int = 0
+    cost_usd: Decimal = Decimal("0")
+    error_detail: str | None = None
+
+
+def _extract_whole_document(
     doc: DocumentInput,
     *,
     run_id: UUID,
     settings: ExtractSettings,
-    provider: ProviderName | None = None,
-    model: str | None = None,
-) -> DocumentExtractionOutcome:
-    """Parse, prompt via llm-adapter, and deterministically verify a single document."""
-    doc_type_spec = get_doc_type(doc.doc_type)
-    if len(doc_type_spec.fields) > 64:
-        raise ExtractionBudgetError("Document type exceeds extraction field budget")
-    resolved_provider = provider or settings.extract_provider
-    resolved_model = model or settings.extract_model
-    extractor_id = f"{resolved_provider}:{resolved_model}"
-    doc_run_id = uuid4()
-    started_at = datetime.now(UTC)
-    start_mono = time.monotonic()
-
-    parsed_doc = parse_verified_document(
-        doc.file_path,
-        doc.doc_id,
-        render_png_dir=settings.artifacts_pages_dir(),
-        cache_dir=settings.pages_cache_dir(),
-    )
-    page_records = _build_page_records(parsed_doc, settings.data_dir)
-    ocr_pages = sum(1 for page in parsed_doc.pages if page.ocr_used)
-
+    doc_type_spec: DocTypeSpec,
+    parsed_doc: ParsedDocument,
+    resolved_provider: ProviderName,
+    resolved_model: str,
+) -> _ExtractionResult:
     batches = build_extraction_batches(
         parsed_doc,
         doc_type_spec,
@@ -521,6 +521,258 @@ def extract_document(
             [*rejected_fields, *conflicts],
         )
         doc_status = "completed" if verified_fields and not rejected_fields else "partial"
+    return _ExtractionResult(
+        verified_fields=verified_fields,
+        rejected_fields=rejected_fields,
+        doc_status=doc_status,
+        token_input=token_input,
+        token_output=token_output,
+        cost_usd=cost_usd,
+        error_detail=error_detail,
+    )
+
+
+def _should_chunk(
+    parsed_doc: ParsedDocument,
+    doc_type_spec: DocTypeSpec,
+    settings: ExtractSettings,
+) -> bool:
+    """Small documents keep the single-request path; large ones are selected and chunked."""
+    del doc_type_spec
+    if not settings.extract_chunking_enabled:
+        return False
+    return (
+        parsed_doc.page_count > settings.extract_max_pages_selected
+        or estimate_document_chars(parsed_doc) > settings.extract_chunk_max_chars
+    )
+
+
+def _drop_unrequested_rejections(
+    rejected: list[RejectedField],
+    *,
+    requested: frozenset[str],
+    known: frozenset[str],
+) -> list[RejectedField]:
+    """Ignore rejections for fields that were already resolved and not asked for again."""
+    return [r for r in rejected if r.field_path in requested or r.field_path not in known]
+
+
+def _extract_in_chunks(
+    doc: DocumentInput,
+    *,
+    run_id: UUID,
+    settings: ExtractSettings,
+    doc_type_spec: DocTypeSpec,
+    parsed_doc: ParsedDocument,
+    resolved_provider: ProviderName,
+    resolved_model: str,
+) -> _ExtractionResult:
+    """Select relevant pages, then ask only for still-unresolved fields, chunk by chunk."""
+    selected = select_pages(
+        parsed_doc, doc_type_spec, max_pages=settings.extract_max_pages_selected
+    )
+    chunks = plan_chunks(
+        parsed_doc,
+        selected,
+        max_chars=settings.extract_chunk_max_chars,
+        max_pages=settings.extract_chunk_max_pages,
+    )
+    llm_settings = settings.to_llm_adapter_settings()
+    extra_secrets = collect_secret_values(settings)
+    known_paths = frozenset(f.field_path for f in doc_type_spec.fields)
+    scale_paths = frozenset(f.field_path for f in doc_type_spec.fields if f.supports_scale)
+    unresolved = list(doc_type_spec.fields)
+    results: list[ChunkResult] = []
+    token_input = 0
+    token_output = 0
+    cost_usd = Decimal("0")
+    error_detail: str | None = None
+    requests_made = 0
+    total_chars = 0
+
+    for chunk in chunks:
+        if not unresolved:
+            break
+        restricted = replace(doc_type_spec, fields=tuple(unresolved))
+        requested = frozenset(f.field_path for f in unresolved)
+        batches = build_extraction_batches(
+            parsed_doc,
+            restricted,
+            locale_hint=doc.locale_hint,
+            max_page_chars=settings.extract_chunk_max_chars,
+            include_page_images=settings.extract_include_page_images,
+            page_nums=chunk.page_nums,
+        )
+        for part, messages in enumerate(batches, start=1):
+            requests_made += 1
+            total_chars += sum(len(m.content) for m in messages)
+            if requests_made > MAX_BATCH_REQUESTS or total_chars > MAX_BATCH_TEXT_CHARS:
+                raise ExtractionBudgetError("Document exceeds extraction request budget")
+            evidence_hash = hashlib.sha256(
+                (",".join(sorted(requested)) + "\n" + messages[1].content).encode("utf-8")
+            ).hexdigest()
+            request: LLMRequest[BaseModel] = LLMRequest(
+                provider=resolved_provider,
+                model=resolved_model,
+                messages=messages,
+                response_schema=doc_type_spec.response_schema,
+                temperature=settings.extract_temperature,
+                max_tokens=settings.extract_max_tokens,
+                timeout_s=settings.extract_timeout_s,
+                max_retries=settings.extract_max_retries,
+                caller_service="extract",
+                run_id=run_id,
+                idempotency_key=(
+                    f"{run_id}:{doc.doc_id}:{doc_type_spec.schema_version}:chunk:"
+                    f"{chunk.index}.{part}:{evidence_hash}"
+                ),
+            )
+            try:
+                llm_response = call_structured(request, settings=llm_settings)
+            except _HANDLED_PROVIDER_ERRORS as exc:
+                route = next(cfg for cls, cfg in _ERROR_ROUTES.items() if isinstance(exc, cls))
+                failed_input, failed_output, detail, failed_fields, failed_status = (
+                    _handle_provider_error(
+                        exc,
+                        doc=doc,
+                        doc_type_spec=doc_type_spec,
+                        provider=resolved_provider,
+                        model=resolved_model,
+                        extra_secrets=extra_secrets,
+                    )
+                )
+                token_input += failed_input
+                token_output += failed_output
+                if route.is_error:
+                    return _ExtractionResult(
+                        verified_fields=[],
+                        rejected_fields=failed_fields,
+                        doc_status=failed_status,
+                        token_input=token_input,
+                        token_output=token_output,
+                        cost_usd=cost_usd,
+                        error_detail=detail,
+                    )
+                error_detail = error_detail or detail
+                results.append(
+                    ChunkResult(
+                        chunk_index=chunk.index,
+                        verified=(),
+                        rejected=tuple(r for r in failed_fields if r.field_path in requested),
+                    )
+                )
+                continue
+            token_input += llm_response.usage.input_tokens
+            token_output += llm_response.usage.output_tokens
+            cost_usd += llm_response.usage.estimated_cost_usd
+            candidates, schema_rejected = default_output_to_candidates(
+                llm_response.parsed, restricted
+            )
+            report = verify_extraction_with_scale_guard(
+                parsed_doc,
+                candidates,
+                locale_hint=doc.locale_hint,
+                scale_field_paths=scale_paths,
+            )
+            verified, rejected = _reconcile_outcome_fields(
+                report.verified, [*schema_rejected, *report.rejected]
+            )
+            results.append(
+                ChunkResult(
+                    chunk_index=chunk.index,
+                    verified=tuple(verified),
+                    rejected=tuple(
+                        _drop_unrequested_rejections(
+                            rejected, requested=requested, known=known_paths
+                        )
+                    ),
+                )
+            )
+        resolved = {v.field_path for r in results for v in r.verified}
+        unresolved = [f for f in doc_type_spec.fields if f.field_path not in resolved]
+
+    verified_fields, rejected_fields = merge_chunk_results(results)
+    seen = {f.field_path for f in verified_fields} | {f.field_path for f in rejected_fields}
+    for field_spec in doc_type_spec.fields:
+        if field_spec.required and field_spec.field_path not in seen:
+            rejected_fields.append(
+                RejectedField(
+                    field_path=field_spec.field_path,
+                    proposed_value=None,
+                    proposed_citation=None,
+                    reason_code=ReasonCode.SCHEMA_INVALID,
+                    reason_detail=(
+                        f"Missing required field {field_spec.field_path!r} in selected pages"
+                    ),
+                )
+            )
+    verified_fields, rejected_fields = _reconcile_outcome_fields(verified_fields, rejected_fields)
+    return _ExtractionResult(
+        verified_fields=verified_fields,
+        rejected_fields=rejected_fields,
+        doc_status="completed" if verified_fields and not rejected_fields else "partial",
+        token_input=token_input,
+        token_output=token_output,
+        cost_usd=cost_usd,
+        error_detail=error_detail,
+    )
+
+
+def extract_document(
+    doc: DocumentInput,
+    *,
+    run_id: UUID,
+    settings: ExtractSettings,
+    provider: ProviderName | None = None,
+    model: str | None = None,
+) -> DocumentExtractionOutcome:
+    """Parse, prompt via llm-adapter, and deterministically verify a single document."""
+    doc_type_spec = get_doc_type(doc.doc_type)
+    if len(doc_type_spec.fields) > 64:
+        raise ExtractionBudgetError("Document type exceeds extraction field budget")
+    resolved_provider = provider or settings.extract_provider
+    resolved_model = model or settings.extract_model
+    extractor_id = f"{resolved_provider}:{resolved_model}"
+    doc_run_id = uuid4()
+    started_at = datetime.now(UTC)
+    start_mono = time.monotonic()
+
+    parsed_doc = parse_verified_document(
+        doc.file_path,
+        doc.doc_id,
+        render_png_dir=settings.artifacts_pages_dir(),
+        cache_dir=settings.pages_cache_dir(),
+    )
+    page_records = _build_page_records(parsed_doc, settings.data_dir)
+    ocr_pages = sum(1 for page in parsed_doc.pages if page.ocr_used)
+
+    if _should_chunk(parsed_doc, doc_type_spec, settings):
+        result = _extract_in_chunks(
+            doc,
+            run_id=run_id,
+            settings=settings,
+            doc_type_spec=doc_type_spec,
+            parsed_doc=parsed_doc,
+            resolved_provider=resolved_provider,
+            resolved_model=resolved_model,
+        )
+    else:
+        result = _extract_whole_document(
+            doc,
+            run_id=run_id,
+            settings=settings,
+            doc_type_spec=doc_type_spec,
+            parsed_doc=parsed_doc,
+            resolved_provider=resolved_provider,
+            resolved_model=resolved_model,
+        )
+    verified_fields = result.verified_fields
+    rejected_fields = result.rejected_fields
+    doc_status = result.doc_status
+    token_input = result.token_input
+    token_output = result.token_output
+    cost_usd = result.cost_usd
+    error_detail = result.error_detail
 
     finished_at = datetime.now(UTC)
     duration_ms = max(0, round((time.monotonic() - start_mono) * 1000))

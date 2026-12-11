@@ -28,6 +28,8 @@ class LLMAdapterSettings(BasePlatformSettings):
     model_api_key: SecretStr = SecretStr("")
     muse_base_url: str = "https://api.meta.ai/v1"
     muse_model: str = ""
+    structured_output_overrides: str = ""
+    json_repair_retry: bool = True
 
     @field_validator("muse_base_url")
     @classmethod

@@ -9,6 +9,17 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
     schema_version="1.0.0",
     description="SEC EDGAR filing summary and primary financial statement metrics",
     system_prompt=load_prompt_file(_PROMPT_PATH),
+    page_keywords=(
+        "consolidated statements of operations",
+        "consolidated statements of income",
+        "consolidated statements of comprehensive income",
+        "consolidated balance sheets",
+        "consolidated statements of cash flows",
+        "condensed consolidated statements of operations",
+        "condensed consolidated balance sheets",
+        "selected financial data",
+        "results of operations",
+    ),
     fields=(
         FieldSpec(
             field_path="company_name",
@@ -16,6 +27,12 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             description="Exact registrant legal name",
             required=True,
             example="Meridian Orbital Technologies Inc.",
+            keywords=(
+                "exact name of registrant",
+                "commission file number",
+                "annual report",
+                "quarterly report",
+            ),
         ),
         FieldSpec(
             field_path="cik",
@@ -23,6 +40,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             description="10-digit SEC Central Index Key preserving leading zeros",
             required=True,
             example="0000900001",
+            keywords=("central index key", "cik", "commission file number"),
         ),
         FieldSpec(
             field_path="filing_date",
@@ -30,6 +48,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             description="Filing date normalized to YYYY-MM-DD",
             required=True,
             example="2026-02-24",
+            keywords=("date of report", "filed", "filing date", "pursuant to section"),
         ),
         FieldSpec(
             field_path="total_revenue",
@@ -38,6 +57,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             required=True,
             supports_scale=True,
             example="482500000.00",
+            keywords=("total revenue", "total revenues", "net revenue", "net sales", "revenues"),
         ),
         FieldSpec(
             field_path="operating_income",
@@ -46,6 +66,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             required=False,
             supports_scale=True,
             example="74125000.00",
+            keywords=("operating income", "income from operations", "operating profit"),
         ),
         FieldSpec(
             field_path="cash_equivalents",
@@ -54,6 +75,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             required=False,
             supports_scale=True,
             example="34900000.00",
+            keywords=("cash and cash equivalents",),
         ),
     ),
 )

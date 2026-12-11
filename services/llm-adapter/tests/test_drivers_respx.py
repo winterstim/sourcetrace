@@ -60,6 +60,7 @@ def _make_settings(**overrides: object) -> LLMAdapterSettings:
         "muse_api_key": SecretStr("muse-test-key"),
         "muse_base_url": "https://api.meta.ai/v1",
         "muse_model": "meta-muse-default",
+        "structured_output_overrides": "meta_muse=native",
     }
     defaults.update(overrides)
     return LLMAdapterSettings(**defaults)  # type: ignore[arg-type]
@@ -397,7 +398,7 @@ def test_meta_muse_json_object_fallback_and_model_api_key_and_custom_base_url() 
 
 def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_error() -> None:
     async def _run() -> None:
-        settings = _make_settings()
+        settings = _make_settings(json_repair_retry=False)
         req = _make_request("meta_muse", "meta-muse-v1", max_retries=2)
         with respx.mock as mock:
             route = mock.post("https://api.meta.ai/v1/chat/completions").mock(

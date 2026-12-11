@@ -15,6 +15,7 @@ from llm_adapter.models import (
     TokenUsage,
 )
 from llm_adapter.pricing import estimate_cost
+from llm_adapter.structured import StructuredMode, parse_tolerant, resolve_structured_mode
 
 __all__ = [
     "AdapterError",
@@ -31,9 +32,12 @@ __all__ = [
     "ProviderTimeoutError",
     "RateLimitError",
     "SchemaValidationError",
+    "StructuredMode",
     "TokenUsage",
     "acall_structured",
     "call_structured",
     "compute_prompt_sha256",
     "estimate_cost",
+    "parse_tolerant",
+    "resolve_structured_mode",
 ]

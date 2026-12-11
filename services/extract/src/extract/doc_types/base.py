@@ -29,6 +29,7 @@ class FieldSpec:
     required: bool = True
     supports_scale: bool = False
     example: str | None = None
+    keywords: tuple[str, ...] = ()
 
 
 CandidateConverter = Callable[
@@ -48,6 +49,7 @@ class DocTypeSpec:
     system_prompt: str
     response_schema: type[BaseModel] = ExtractionOutput
     to_candidates: CandidateConverter | None = None
+    page_keywords: tuple[str, ...] = ()
 
 
 DOC_TYPE_REGISTRY: dict[str, DocTypeSpec] = {}

@@ -1,5 +1,6 @@
 import base64
 import copy
+import dataclasses
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -30,6 +31,7 @@ from llm_adapter.models import (
     ProviderTimeoutError,
     RateLimitError,
 )
+from llm_adapter.structured import resolve_structured_mode, with_json_instruction
 from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.http import parse_retry_after
 from sourcetrace_platform.logging import redact_secrets
@@ -65,6 +67,7 @@ class RawProviderResult:
     cached_input_tokens: int
     total_tokens: int
     model: str
+    json_fallback: bool = False
 
 
 def collect_scrub_secrets(settings: LLMAdapterSettings) -> tuple[str, ...]:
@@ -358,15 +361,41 @@ def _build_chat_messages(messages: list[Message]) -> list[ChatCompletionMessageP
 def _build_muse_chat_kwargs(
     request: LLMRequest[Any],
     model: str,
-    response_format: dict[str, Any],
+    response_format: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    return {
+    kwargs: dict[str, Any] = {
         "model": model,
         "messages": _build_chat_messages(request.messages),
-        "response_format": response_format,
         "temperature": request.temperature,
         "max_tokens": request.max_tokens,
     }
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+    return kwargs
+
+
+def _muse_response_formats(
+    request: LLMRequest[Any],
+    model: str,
+    settings: LLMAdapterSettings,
+) -> list[dict[str, Any] | None]:
+    """Return response formats to try in order.
+
+    Native mode asks for a strict json_schema first and falls back to json_object. Prompted
+    JSON mode never sends a schema constraint: the schema travels in the prompt instead.
+    """
+    if resolve_structured_mode(request.provider, model, settings) == "json_prompt":
+        return [{"type": "json_object"}, None]
+    flat_schema = prepare_muse_json_schema(request.response_schema)
+    primary_fmt: dict[str, Any] = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": request.response_schema.__name__,
+            "strict": True,
+            "schema": flat_schema,
+        },
+    }
+    return [primary_fmt, {"type": "json_object"}]
 
 
 def _build_anthropic_kwargs(request: LLMRequest[Any]) -> dict[str, Any]:
@@ -781,15 +810,12 @@ def _call_meta_muse_sync(
     http_client: httpx.Client | None,
 ) -> RawProviderResult:
     model = _resolve_muse_model(request, settings)
-    flat_schema = prepare_muse_json_schema(request.response_schema)
-    primary_fmt: dict[str, Any] = {
-        "type": "json_schema",
-        "json_schema": {
-            "name": request.response_schema.__name__,
-            "strict": True,
-            "schema": flat_schema,
-        },
-    }
+    formats = _muse_response_formats(request, model, settings)
+    fallback_request = (
+        request
+        if resolve_structured_mode(request.provider, model, settings) == "json_prompt"
+        else with_json_instruction(request)
+    )
     raw_http, owned = _acquire_sync_http_client(http_client, request.timeout_s)
     client = openai.OpenAI(
         api_key=api_key,
@@ -799,22 +825,29 @@ def _call_meta_muse_sync(
         http_client=_wrap_sync_http_client(raw_http, settings),
     )
     try:
-        try:
-            completion = client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, primary_fmt)
-            )
-        except openai.BadRequestError:
-            _logger.warning("meta_muse_json_schema_fallback", model=model)
-            completion = client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, {"type": "json_object"})
-            )
+        for position, response_format in enumerate(formats):
+            try:
+                completion = client.chat.completions.create(
+                    **_build_muse_chat_kwargs(
+                        request if position == 0 else fallback_request, model, response_format
+                    )
+                )
+            except openai.BadRequestError:
+                if position == len(formats) - 1:
+                    raise
+                _logger.warning("meta_muse_json_schema_fallback", model=model)
+                continue
+            break
     except openai.OpenAIError as exc:
         _raise_mapped_openai_error(exc, settings)
     finally:
         client.close()
         if owned:
             raw_http.close()
-    return _extract_chat_completion_result(completion, model, settings)
+    return dataclasses.replace(
+        _extract_chat_completion_result(completion, model, settings),
+        json_fallback=position > 0,
+    )
 
 
 async def _call_meta_muse_async(
@@ -824,15 +857,12 @@ async def _call_meta_muse_async(
     http_client: httpx.AsyncClient | None,
 ) -> RawProviderResult:
     model = _resolve_muse_model(request, settings)
-    flat_schema = prepare_muse_json_schema(request.response_schema)
-    primary_fmt: dict[str, Any] = {
-        "type": "json_schema",
-        "json_schema": {
-            "name": request.response_schema.__name__,
-            "strict": True,
-            "schema": flat_schema,
-        },
-    }
+    formats = _muse_response_formats(request, model, settings)
+    fallback_request = (
+        request
+        if resolve_structured_mode(request.provider, model, settings) == "json_prompt"
+        else with_json_instruction(request)
+    )
     raw_http, owned = _acquire_async_http_client(http_client, request.timeout_s)
     client = openai.AsyncOpenAI(
         api_key=api_key,
@@ -842,22 +872,29 @@ async def _call_meta_muse_async(
         http_client=_wrap_async_http_client(raw_http, settings),
     )
     try:
-        try:
-            completion = await client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, primary_fmt)
-            )
-        except openai.BadRequestError:
-            _logger.warning("meta_muse_json_schema_fallback", model=model)
-            completion = await client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, {"type": "json_object"})
-            )
+        for position, response_format in enumerate(formats):
+            try:
+                completion = await client.chat.completions.create(
+                    **_build_muse_chat_kwargs(
+                        request if position == 0 else fallback_request, model, response_format
+                    )
+                )
+            except openai.BadRequestError:
+                if position == len(formats) - 1:
+                    raise
+                _logger.warning("meta_muse_json_schema_fallback", model=model)
+                continue
+            break
     except openai.OpenAIError as exc:
         _raise_mapped_openai_error(exc, settings)
     finally:
         await client.close()
         if owned:
             await raw_http.aclose()
-    return _extract_chat_completion_result(completion, model, settings)
+    return dataclasses.replace(
+        _extract_chat_completion_result(completion, model, settings),
+        json_fallback=position > 0,
+    )
 
 
 def _call_anthropic_sync(

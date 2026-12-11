@@ -37,6 +37,12 @@ from llm_adapter.models import (
     TokenUsage,
 )
 from llm_adapter.pricing import estimate_cost
+from llm_adapter.structured import (
+    build_repair_request,
+    parse_tolerant,
+    resolve_structured_mode,
+    with_json_instruction,
+)
 
 _BACKOFF_BASE_S = 1.5
 _BACKOFF_CAP_S = 30.0
@@ -164,23 +170,59 @@ def _format_validation_detail(exc: ValidationError, settings: LLMAdapterSettings
     return scrub_text("; ".join(parts) or "Validation failed", settings)
 
 
+def _is_tolerant(
+    request: LLMRequest[Any],
+    raw: RawProviderResult,
+    settings: LLMAdapterSettings,
+) -> bool:
+    """Prompted-JSON replies (by capability or after a native fallback) need tolerant parsing."""
+    return raw.json_fallback or (
+        resolve_structured_mode(request.provider, raw.model, settings) == "json_prompt"
+    )
+
+
+def _prepare_request[T: BaseModel](
+    request: LLMRequest[T],
+    settings: LLMAdapterSettings,
+) -> LLMRequest[T]:
+    """Add the JSON schema instruction when the provider/model is driven by prompted JSON."""
+    if resolve_structured_mode(
+        request.provider, resolve_log_model(request, settings), settings
+    ) == ("json_prompt"):
+        return with_json_instruction(request)
+    return request
+
+
 def _validate_parsed[T: BaseModel](
     request: LLMRequest[T],
     raw: RawProviderResult,
     settings: LLMAdapterSettings,
+    *,
+    tolerant: bool = False,
 ) -> tuple[T | None, SchemaValidationError | None]:
-    try:
-        return request.response_schema.model_validate_json(raw.raw_text), None
-    except ValidationError as exc:
-        detail = _format_validation_detail(exc, settings)
-        schema_err = SchemaValidationError(
-            detail,
-            raw_text=raw.raw_text,
-            provider_request_id=raw.provider_request_id,
-            input_tokens=raw.input_tokens,
-            output_tokens=raw.output_tokens,
+    detail: str
+    if tolerant:
+        parsed, error, note = parse_tolerant(request.response_schema, raw.raw_text)
+        if parsed is not None:
+            return parsed, None
+        detail = (
+            _format_validation_detail(error, settings)
+            if error is not None
+            else scrub_text(note or "Validation failed", settings)
         )
-        return None, schema_err
+    else:
+        try:
+            return request.response_schema.model_validate_json(raw.raw_text), None
+        except ValidationError as exc:
+            detail = _format_validation_detail(exc, settings)
+    schema_err = SchemaValidationError(
+        detail,
+        raw_text=raw.raw_text,
+        provider_request_id=raw.provider_request_id,
+        input_tokens=raw.input_tokens,
+        output_tokens=raw.output_tokens,
+    )
+    return None, schema_err
 
 
 def _build_schema_error_record(
@@ -283,11 +325,12 @@ def _process_raw_result[T: BaseModel](
     attempt_num: int,
     attempt_start: float,
     total_start: float,
+    tolerant: bool = False,
 ) -> tuple[LLMResponse[T] | None, CallLogRecord, SchemaValidationError | None]:
     attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
     total_latency = max(0, round((time.monotonic() - total_start) * 1000))
     usage = _build_usage(request, raw)
-    parsed, schema_err = _validate_parsed(request, raw, settings)
+    parsed, schema_err = _validate_parsed(request, raw, settings, tolerant=tolerant)
     if schema_err is not None:
         record = _build_schema_error_record(
             request,
@@ -312,6 +355,155 @@ def _process_raw_result[T: BaseModel](
     return response, record, None
 
 
+def _repair_attempt_number(request: LLMRequest[Any], attempt_num: int) -> int:
+    """Number a repair call above every possible retry attempt so call-log keys never collide."""
+    return attempt_num + request.max_retries + 1
+
+
+def _merge_usage(first: TokenUsage, second: TokenUsage) -> TokenUsage:
+    return TokenUsage(
+        input_tokens=first.input_tokens + second.input_tokens,
+        output_tokens=first.output_tokens + second.output_tokens,
+        cached_input_tokens=first.cached_input_tokens + second.cached_input_tokens,
+        total_tokens=first.total_tokens + second.total_tokens,
+        estimated_cost_usd=first.estimated_cost_usd + second.estimated_cost_usd,
+        pricing_version=first.pricing_version,
+    )
+
+
+def _finish_repair[T: BaseModel](
+    request: LLMRequest[T],
+    first_raw: RawProviderResult,
+    first_usage: TokenUsage,
+    response: LLMResponse[T] | None,
+    schema_err: SchemaValidationError | None,
+    *,
+    attempt_num: int,
+) -> LLMResponse[T]:
+    if response is not None:
+        return response.model_copy(
+            update={
+                "usage": _merge_usage(first_usage, response.usage),
+                "attempts": attempt_num + 1,
+            }
+        )
+    assert schema_err is not None
+    raise SchemaValidationError(
+        schema_err.validation_detail,
+        raw_text=schema_err.raw_text,
+        provider_request_id=schema_err.provider_request_id,
+        input_tokens=first_raw.input_tokens + (schema_err.input_tokens or 0),
+        output_tokens=first_raw.output_tokens + (schema_err.output_tokens or 0),
+    )
+
+
+def _repair_enabled(settings: LLMAdapterSettings) -> bool:
+    return settings.json_repair_retry
+
+
+def _repair_sync[T: BaseModel](
+    request: LLMRequest[T],
+    send_request: LLMRequest[T],
+    first_raw: RawProviderResult,
+    schema_err: SchemaValidationError,
+    api_key: str,
+    settings: LLMAdapterSettings,
+    http_client: httpx.Client | None,
+    *,
+    prompt_sha256: str,
+    attempt_num: int,
+    total_start: float,
+) -> LLMResponse[T]:
+    """Make one repair call that shows the model its validation error; fail closed after it."""
+    repair_request = build_repair_request(
+        send_request, first_raw.raw_text, schema_err.validation_detail
+    )
+    repair_num = _repair_attempt_number(request, attempt_num)
+    start = time.monotonic()
+    try:
+        raw = dispatch_sync(repair_request, api_key, settings, http_client)
+    except _HANDLED_DISPATCH_ERRORS as exc:
+        latency = max(0, round((time.monotonic() - start) * 1000))
+        write_call_log(
+            _build_failure_record(
+                request,
+                exc,
+                settings=settings,
+                prompt_sha256=prompt_sha256,
+                attempt_num=repair_num,
+                attempt_latency_ms=latency,
+            ),
+            settings,
+        )
+        raise
+    response, record, err = _process_raw_result(
+        request,
+        raw,
+        settings,
+        prompt_sha256=prompt_sha256,
+        attempt_num=repair_num,
+        attempt_start=start,
+        total_start=total_start,
+        tolerant=True,
+    )
+    write_call_log(record, settings)
+    return _finish_repair(
+        request, first_raw, _build_usage(request, first_raw), response, err, attempt_num=attempt_num
+    )
+
+
+async def _repair_async[T: BaseModel](
+    request: LLMRequest[T],
+    send_request: LLMRequest[T],
+    first_raw: RawProviderResult,
+    schema_err: SchemaValidationError,
+    api_key: str,
+    settings: LLMAdapterSettings,
+    http_client: httpx.AsyncClient | None,
+    *,
+    prompt_sha256: str,
+    attempt_num: int,
+    total_start: float,
+) -> LLMResponse[T]:
+    """Async twin of _repair_sync."""
+    repair_request = build_repair_request(
+        send_request, first_raw.raw_text, schema_err.validation_detail
+    )
+    repair_num = _repair_attempt_number(request, attempt_num)
+    start = time.monotonic()
+    try:
+        raw = await dispatch_async(repair_request, api_key, settings, http_client)
+    except _HANDLED_DISPATCH_ERRORS as exc:
+        latency = max(0, round((time.monotonic() - start) * 1000))
+        await asyncio.to_thread(
+            write_call_log,
+            _build_failure_record(
+                request,
+                exc,
+                settings=settings,
+                prompt_sha256=prompt_sha256,
+                attempt_num=repair_num,
+                attempt_latency_ms=latency,
+            ),
+            settings,
+        )
+        raise
+    response, record, err = _process_raw_result(
+        request,
+        raw,
+        settings,
+        prompt_sha256=prompt_sha256,
+        attempt_num=repair_num,
+        attempt_start=start,
+        total_start=total_start,
+        tolerant=True,
+    )
+    await asyncio.to_thread(write_call_log, record, settings)
+    return _finish_repair(
+        request, first_raw, _build_usage(request, first_raw), response, err, attempt_num=attempt_num
+    )
+
+
 def call_structured[T: BaseModel](
     request: LLMRequest[T],
     *,
@@ -322,6 +514,7 @@ def call_structured[T: BaseModel](
     resolved_settings = settings if settings is not None else LLMAdapterSettings()
     api_key = resolve_api_key(request.provider, resolved_settings)
     prompt_sha256 = compute_prompt_sha256(request)
+    send_request = _prepare_request(request, resolved_settings)
     total_start = time.monotonic()
 
     retrying = Retrying(
@@ -336,7 +529,7 @@ def call_structured[T: BaseModel](
             attempt_num = attempt.retry_state.attempt_number
             attempt_start = time.monotonic()
             try:
-                raw = dispatch_sync(request, api_key, resolved_settings, http_client)
+                raw = dispatch_sync(send_request, api_key, resolved_settings, http_client)
             except _HANDLED_DISPATCH_ERRORS as exc:
                 attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
                 record = _build_failure_record(
@@ -350,6 +543,7 @@ def call_structured[T: BaseModel](
                 write_call_log(record, resolved_settings)
                 raise
 
+            tolerant = _is_tolerant(request, raw, resolved_settings)
             response, record, schema_err = _process_raw_result(
                 request,
                 raw,
@@ -358,9 +552,23 @@ def call_structured[T: BaseModel](
                 attempt_num=attempt_num,
                 attempt_start=attempt_start,
                 total_start=total_start,
+                tolerant=tolerant,
             )
             write_call_log(record, resolved_settings)
             if schema_err is not None:
+                if tolerant and _repair_enabled(resolved_settings):
+                    return _repair_sync(
+                        request,
+                        send_request,
+                        raw,
+                        schema_err,
+                        api_key,
+                        resolved_settings,
+                        http_client,
+                        prompt_sha256=prompt_sha256,
+                        attempt_num=attempt_num,
+                        total_start=total_start,
+                    )
                 raise schema_err
             assert response is not None
             return response
@@ -378,6 +586,7 @@ async def acall_structured[T: BaseModel](
     resolved_settings = settings if settings is not None else LLMAdapterSettings()
     api_key = resolve_api_key(request.provider, resolved_settings)
     prompt_sha256 = compute_prompt_sha256(request)
+    send_request = _prepare_request(request, resolved_settings)
     total_start = time.monotonic()
 
     retrying = AsyncRetrying(
@@ -392,7 +601,7 @@ async def acall_structured[T: BaseModel](
             attempt_num = attempt.retry_state.attempt_number
             attempt_start = time.monotonic()
             try:
-                raw = await dispatch_async(request, api_key, resolved_settings, http_client)
+                raw = await dispatch_async(send_request, api_key, resolved_settings, http_client)
             except _HANDLED_DISPATCH_ERRORS as exc:
                 attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
                 record = _build_failure_record(
@@ -406,6 +615,7 @@ async def acall_structured[T: BaseModel](
                 await asyncio.to_thread(write_call_log, record, resolved_settings)
                 raise
 
+            tolerant = _is_tolerant(request, raw, resolved_settings)
             response, record, schema_err = _process_raw_result(
                 request,
                 raw,
@@ -414,9 +624,23 @@ async def acall_structured[T: BaseModel](
                 attempt_num=attempt_num,
                 attempt_start=attempt_start,
                 total_start=total_start,
+                tolerant=tolerant,
             )
             await asyncio.to_thread(write_call_log, record, resolved_settings)
             if schema_err is not None:
+                if tolerant and _repair_enabled(resolved_settings):
+                    return await _repair_async(
+                        request,
+                        send_request,
+                        raw,
+                        schema_err,
+                        api_key,
+                        resolved_settings,
+                        http_client,
+                        prompt_sha256=prompt_sha256,
+                        attempt_num=attempt_num,
+                        total_start=total_start,
+                    )
                 raise schema_err
             assert response is not None
             return response
