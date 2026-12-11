@@ -1,5 +1,6 @@
 """Document parsing, tokenization, and deterministic citation verification."""
 
+from core_verify.html_split import DEFAULT_HTML_PAGE_MAX_CHARS
 from core_verify.models import (
     BBoxNorm,
     DocumentParseError,
@@ -30,6 +31,7 @@ from core_verify.tokens import (
 from core_verify.verifier import verify_extraction, verify_extraction_with_scale_guard
 
 __all__ = [
+    "DEFAULT_HTML_PAGE_MAX_CHARS",
     "BBoxNorm",
     "DocumentParseError",
     "FieldCandidate",

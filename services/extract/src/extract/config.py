@@ -2,6 +2,7 @@ from pathlib import Path
 
 from pydantic import Field, SecretStr
 
+from core_verify import DEFAULT_HTML_PAGE_MAX_CHARS
 from llm_adapter.config import LLMAdapterSettings, ProviderName
 from sourcetrace_platform.config import BasePlatformSettings
 
@@ -22,6 +23,12 @@ class ExtractSettings(BasePlatformSettings):
     extract_chunk_max_pages: int = Field(default=4, gt=0)
     extract_max_pages_selected: int = Field(default=12, gt=0)
     extract_json_repair_retry: bool = True
+    extract_html_page_max_chars: int = Field(default=DEFAULT_HTML_PAGE_MAX_CHARS, gt=0)
+    extract_requests_per_minute: int = Field(default=0, ge=0)
+    extract_retry_backoff_base_s: float = Field(default=1.5, gt=0.0)
+    extract_retry_backoff_cap_s: float = Field(default=60.0, gt=0.0)
+    extract_retry_max_total_wait_s: float = Field(default=180.0, ge=0.0)
+    extract_rate_limit_max_retries: int = Field(default=8, ge=0)
     extract_structured_output_overrides: str = ""
 
     openai_api_key: SecretStr = SecretStr("")
@@ -51,5 +58,10 @@ class ExtractSettings(BasePlatformSettings):
             muse_base_url=self.muse_base_url,
             muse_model=self.muse_model,
             json_repair_retry=self.extract_json_repair_retry,
+            requests_per_minute=self.extract_requests_per_minute,
+            retry_backoff_base_s=self.extract_retry_backoff_base_s,
+            retry_backoff_cap_s=self.extract_retry_backoff_cap_s,
+            retry_max_total_wait_s=self.extract_retry_max_total_wait_s,
+            rate_limit_max_retries=self.extract_rate_limit_max_retries,
             structured_output_overrides=self.extract_structured_output_overrides,
         )

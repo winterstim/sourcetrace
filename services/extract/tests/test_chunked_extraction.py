@@ -601,3 +601,80 @@ def test_weak_json_provider_end_to_end_with_fenced_replies_and_one_repair(
     assert outcome.status == "completed"
     assert {v.field_path for v in outcome.verified_fields} == set(_ANSWERS)
     assert state["chat"] == 4  # three chunks plus one repair call
+
+
+def test_rate_limited_chunk_is_isolated_and_later_chunks_still_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    parsed = _long_filing()
+    calls = {"n": 0}
+
+    def _limited_once(request: LLMRequest[Any], **kwargs: object) -> LLMResponse[Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RateLimitError("429 exhausted", retry_after_s=30.0)
+        return _honest_model(request, **kwargs)
+
+    seen = _install(monkeypatch, parsed, _limited_once)
+    outcome = engine.extract_document(_doc(), run_id=_RUN_ID, settings=_settings(tmp_path))
+
+    assert len(seen) == 3
+    assert outcome.status != "failed"
+    verified = {v.field_path for v in outcome.verified_fields}
+    assert {"company_name", "cik", "filing_date", "cash_equivalents"} <= verified
+    review = {item.field_path for item in outcome.review_items}
+    assert review == set(_ANSWERS) - verified
+    assert outcome.error_detail is not None
+
+
+def test_pacing_settings_defaults_and_adapter_forwarding(tmp_path: Path) -> None:
+    defaults = _settings(tmp_path).to_llm_adapter_settings()
+    assert defaults.requests_per_minute == 0
+    assert defaults.rate_limit_max_retries == 8
+    assert defaults.retry_max_total_wait_s == 180.0
+    tuned = _settings(
+        tmp_path,
+        extract_requests_per_minute=10,
+        extract_retry_backoff_cap_s=45.0,
+        extract_retry_max_total_wait_s=240.0,
+        extract_rate_limit_max_retries=12,
+        extract_html_page_max_chars=6_000,
+    )
+    forwarded = tuned.to_llm_adapter_settings()
+    assert forwarded.requests_per_minute == 10
+    assert forwarded.retry_backoff_cap_s == 45.0
+    assert forwarded.retry_max_total_wait_s == 240.0
+    assert forwarded.rate_limit_max_retries == 12
+    assert tuned.extract_html_page_max_chars == 6_000
+
+
+def test_single_huge_html_page_is_split_and_the_statement_subpage_is_selected(
+    tmp_path: Path,
+) -> None:
+    from core_verify import parse_document
+
+    filler = "".join(
+        f"<p>Paragraph {i} " + "competition supply chain disruption " * 20 + "</p>"
+        for i in range(120)
+    )
+    statement = (
+        "<p>CONSOLIDATED STATEMENTS OF OPERATIONS</p><p>(in millions)</p>"
+        "<table><tr><th>Item</th><th>2025</th></tr>"
+        "<tr><td>Total revenues</td><td>$482.5</td></tr>"
+        "<tr><td>Operating income</td><td>$74.1</td></tr></table>"
+    )
+    path = tmp_path / "filing.html"
+    path.write_text(
+        f"<html><body><p>FORM 10-K Meridian Orbital Technologies Inc.</p>{filler}"
+        f"{statement}{filler}</body></html>",
+        encoding="utf-8",
+    )
+    parsed = parse_document(path, _DOC_ID, cache_dir=tmp_path / "cache", html_page_max_chars=8_000)
+    assert parsed.page_count > 12
+    selected = select_pages(parsed, get_doc_type("sec_filing"), max_pages=6)
+    table_page = next(p for p in parsed.pages if "Total revenues" in p.text)
+    assert table_page.page_num in {item.page_num for item in selected}
+    assert "(in millions)" in table_page.text
+    chunks = plan_chunks(parsed, selected, max_chars=40_000, max_pages=4)
+    assert all(len(c.page_nums) >= 1 for c in chunks)
+    assert max(len(p.text) for p in parsed.pages) < 8_500

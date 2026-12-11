@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup, Tag
 from pdfminer.psexceptions import PSException
 from PIL import Image, ImageDraw
 
+from core_verify.html_split import DEFAULT_HTML_PAGE_MAX_CHARS, split_html_pages
 from core_verify.models import (
     DocumentParseError,
     PageToken,
@@ -470,7 +471,13 @@ def _extract_html_tokens_and_lines(
         words = raw_line.split()
         if words:
             lines.append(words)
+    return _html_lines_to_tokens(lines, page_num)
 
+
+def _html_lines_to_tokens(
+    lines: list[list[str]],
+    page_num: int,
+) -> tuple[list[PageToken], list[tuple[list[str], float]], str]:
     tokens: list[PageToken] = []
     positioned_lines: list[tuple[list[str], float]] = []
     usable = 1.0 - 2.0 * _HTML_MARGIN
@@ -526,10 +533,33 @@ def _render_html_png(
     return _save_png_atomic(canvas, render_png_dir, doc_id, page_num)
 
 
+def _build_html_page(
+    page_num: int,
+    tokens: list[PageToken],
+    page_text: str,
+    tables: list[list[list[str]]],
+    image_path: str | None,
+) -> ParsedPage:
+    return ParsedPage(
+        page_num=page_num,
+        width_pt=_LETTER_WIDTH_PT,
+        height_pt=_LETTER_HEIGHT_PT,
+        rotation_applied=0,
+        ocr_used=False,
+        ocr_confidence=None,
+        text=page_text,
+        tokens=tokens,
+        tables=tables,
+        tokens_sha256=compute_tokens_sha256(tokens),
+        image_path=image_path,
+    )
+
+
 def _parse_html(
     file_path: Path,
     doc_id: str,
     render_png_dir: Path | None,
+    html_page_max_chars: int,
 ) -> list[ParsedPage]:
     raw_html = file_path.read_text(encoding="utf-8", errors="replace")
     soup = BeautifulSoup(raw_html, "lxml")
@@ -537,29 +567,24 @@ def _parse_html(
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
 
-    page_num = 1
-    tables = _extract_html_tables(soup)
-    tokens, positioned_lines, page_text = _extract_html_tokens_and_lines(soup, page_num)
+    sub_pages = split_html_pages(soup, html_page_max_chars)
+    if sub_pages is None:
+        page_num = 1
+        tables = _extract_html_tables(soup)
+        tokens, positioned_lines, page_text = _extract_html_tokens_and_lines(soup, page_num)
+        image_path: str | None = None
+        if render_png_dir is not None:
+            image_path = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
+        return [_build_html_page(page_num, tokens, page_text, tables, image_path)]
 
-    image_path: str | None = None
-    if render_png_dir is not None:
-        image_path = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
-
-    return [
-        ParsedPage(
-            page_num=page_num,
-            width_pt=_LETTER_WIDTH_PT,
-            height_pt=_LETTER_HEIGHT_PT,
-            rotation_applied=0,
-            ocr_used=False,
-            ocr_confidence=None,
-            text=page_text,
-            tokens=tokens,
-            tables=tables,
-            tokens_sha256=compute_tokens_sha256(tokens),
-            image_path=image_path,
-        )
-    ]
+    pages: list[ParsedPage] = []
+    for page_num, sub in enumerate(sub_pages, start=1):
+        tokens, positioned_lines, page_text = _html_lines_to_tokens(sub.lines, page_num)
+        sub_image: str | None = None
+        if render_png_dir is not None:
+            sub_image = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
+        pages.append(_build_html_page(page_num, tokens, page_text, sub.tables, sub_image))
+    return pages
 
 
 def parse_document(
@@ -567,15 +592,20 @@ def parse_document(
     doc_id: str,
     render_png_dir: Path | None = None,
     cache_dir: Path | None = None,
+    html_page_max_chars: int = DEFAULT_HTML_PAGE_MAX_CHARS,
 ) -> ParsedDocument:
-    """Parse a PDF or HTML document into upright pages with token IDs and normalized bboxes."""
+    """Parse a PDF or HTML document into upright pages with token IDs and normalized bboxes.
+
+    HTML longer than ``html_page_max_chars`` of text is split into logical sub-pages (see
+    ``core_verify.html_split``); shorter HTML stays a single page.
+    """
     validate_doc_id(doc_id)
     mime_type = _detect_mime_type(file_path)
 
     if mime_type == "application/pdf":
         pages = _parse_pdf(file_path, doc_id, render_png_dir)
     else:
-        pages = _parse_html(file_path, doc_id, render_png_dir)
+        pages = _parse_html(file_path, doc_id, render_png_dir, html_page_max_chars)
 
     parsed_doc = ParsedDocument(
         doc_id=doc_id,

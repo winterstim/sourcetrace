@@ -14,6 +14,7 @@ import structlog
 from pydantic import BaseModel
 
 from core_verify import (
+    DEFAULT_HTML_PAGE_MAX_CHARS,
     DocumentParseError,
     ParsedDocument,
     ReasonCode,
@@ -248,6 +249,7 @@ def parse_verified_document(
     *,
     render_png_dir: Path,
     cache_dir: Path,
+    html_page_max_chars: int = DEFAULT_HTML_PAGE_MAX_CHARS,
 ) -> ParsedDocument:
     """Hash and parse the same private snapshot of a document."""
     with tempfile.TemporaryDirectory(prefix="extract_document_") as tmp_dir:
@@ -290,6 +292,7 @@ def parse_verified_document(
             doc_id,
             render_png_dir=render_png_dir,
             cache_dir=cache_dir,
+            html_page_max_chars=html_page_max_chars,
         )
     return parsed_doc
 
@@ -589,6 +592,8 @@ def _extract_in_chunks(
     error_detail: str | None = None
     requests_made = 0
     total_chars = 0
+    failed_chunks = 0
+    answered_chunks = 0
 
     for chunk in chunks:
         if not unresolved:
@@ -631,7 +636,7 @@ def _extract_in_chunks(
                 llm_response = call_structured(request, settings=llm_settings)
             except _HANDLED_PROVIDER_ERRORS as exc:
                 route = next(cfg for cls, cfg in _ERROR_ROUTES.items() if isinstance(exc, cls))
-                failed_input, failed_output, detail, failed_fields, failed_status = (
+                failed_input, failed_output, detail, failed_fields, _failed_status = (
                     _handle_provider_error(
                         exc,
                         doc=doc,
@@ -643,17 +648,9 @@ def _extract_in_chunks(
                 )
                 token_input += failed_input
                 token_output += failed_output
-                if route.is_error:
-                    return _ExtractionResult(
-                        verified_fields=[],
-                        rejected_fields=failed_fields,
-                        doc_status=failed_status,
-                        token_input=token_input,
-                        token_output=token_output,
-                        cost_usd=cost_usd,
-                        error_detail=detail,
-                    )
                 error_detail = error_detail or detail
+                if route.is_error:
+                    failed_chunks += 1
                 results.append(
                     ChunkResult(
                         chunk_index=chunk.index,
@@ -662,6 +659,7 @@ def _extract_in_chunks(
                     )
                 )
                 continue
+            answered_chunks += 1
             token_input += llm_response.usage.input_tokens
             token_output += llm_response.usage.output_tokens
             cost_usd += llm_response.usage.estimated_cost_usd
@@ -690,6 +688,28 @@ def _extract_in_chunks(
             )
         resolved = {v.field_path for r in results for v in r.verified}
         unresolved = [f for f in doc_type_spec.fields if f.field_path not in resolved]
+
+    if failed_chunks and not answered_chunks:
+        return _ExtractionResult(
+            verified_fields=[],
+            rejected_fields=_reject_all_fields(
+                doc_type_spec,
+                reason_code=ReasonCode.LLM_ERROR,
+                reason_detail=error_detail or "Provider error on every chunk",
+            ),
+            doc_status="failed",
+            token_input=token_input,
+            token_output=token_output,
+            cost_usd=cost_usd,
+            error_detail=error_detail,
+        )
+    if failed_chunks:
+        _logger.warning(
+            "extract_chunks_failed",
+            doc_id=doc.doc_id,
+            failed_chunks=failed_chunks,
+            answered_chunks=answered_chunks,
+        )
 
     verified_fields, rejected_fields = merge_chunk_results(results)
     seen = {f.field_path for f in verified_fields} | {f.field_path for f in rejected_fields}
@@ -742,6 +762,7 @@ def extract_document(
         doc.doc_id,
         render_png_dir=settings.artifacts_pages_dir(),
         cache_dir=settings.pages_cache_dir(),
+        html_page_max_chars=settings.extract_html_page_max_chars,
     )
     page_records = _build_page_records(parsed_doc, settings.data_dir)
     ocr_pages = sum(1 for page in parsed_doc.pages if page.ocr_used)

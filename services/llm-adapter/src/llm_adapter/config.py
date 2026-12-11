@@ -1,7 +1,7 @@
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 
 from sourcetrace_platform.config import BasePlatformSettings
 
@@ -30,6 +30,11 @@ class LLMAdapterSettings(BasePlatformSettings):
     muse_model: str = ""
     structured_output_overrides: str = ""
     json_repair_retry: bool = True
+    requests_per_minute: int = Field(default=0, ge=0)
+    retry_backoff_base_s: float = Field(default=1.5, gt=0.0)
+    retry_backoff_cap_s: float = Field(default=60.0, gt=0.0)
+    retry_max_total_wait_s: float = Field(default=180.0, ge=0.0)
+    rate_limit_max_retries: int | None = Field(default=None, ge=0)
 
     @field_validator("muse_base_url")
     @classmethod

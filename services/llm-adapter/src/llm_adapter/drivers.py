@@ -31,6 +31,7 @@ from llm_adapter.models import (
     ProviderTimeoutError,
     RateLimitError,
 )
+from llm_adapter.pacing import retry_hint_from_details, retry_hint_from_text
 from llm_adapter.structured import resolve_structured_mode, with_json_instruction
 from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.http import parse_retry_after
@@ -661,6 +662,8 @@ def _raise_mapped_sdk_error(
     if isinstance(exc, rate_limit_cls):
         resp = getattr(exc, "response", None)
         retry_after = parse_retry_after(resp.headers.get("Retry-After")) if resp else None
+        if retry_after is None:
+            retry_after = retry_hint_from_text(scrubbed)
         raise RateLimitError(
             scrubbed,
             retry_after_s=retry_after,
@@ -715,6 +718,10 @@ def _raise_mapped_google_error(exc: Exception, settings: LLMAdapterSettings) -> 
     if isinstance(exc, genai_errors.APIError):
         headers = getattr(exc.response, "headers", None)
         retry_after = parse_retry_after(headers.get("Retry-After")) if headers is not None else None
+        if retry_after is None:
+            retry_after = retry_hint_from_details(getattr(exc, "details", None))
+        if retry_after is None:
+            retry_after = retry_hint_from_text(scrubbed)
         status_code = exc.code or 500
         if status_code == 429:
             raise RateLimitError(scrubbed, retry_after_s=retry_after) from None

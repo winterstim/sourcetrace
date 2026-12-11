@@ -1,8 +1,8 @@
 import asyncio
 import hashlib
 import json
-import random
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -13,7 +13,6 @@ from tenacity import (
     RetryCallState,
     Retrying,
     retry_if_exception,
-    stop_after_attempt,
 )
 
 from llm_adapter.call_log import CallLogRecord, CallLogStatus, write_call_log
@@ -36,6 +35,13 @@ from llm_adapter.models import (
     SchemaValidationError,
     TokenUsage,
 )
+from llm_adapter.pacing import (
+    allowed_retries,
+    compute_wait,
+    get_clock,
+    limiter_for,
+    plan_wait,
+)
 from llm_adapter.pricing import estimate_cost
 from llm_adapter.structured import (
     build_repair_request,
@@ -44,8 +50,6 @@ from llm_adapter.structured import (
     with_json_instruction,
 )
 
-_BACKOFF_BASE_S = 1.5
-_BACKOFF_CAP_S = 30.0
 _HANDLED_DISPATCH_ERRORS = (
     RateLimitError,
     ProviderTimeoutError,
@@ -83,14 +87,56 @@ def _is_retryable(exc: BaseException) -> bool:
     return isinstance(exc, AdapterError) and exc.retryable
 
 
-def _compute_retry_wait(retry_state: RetryCallState) -> float:
+def _last_exception(retry_state: RetryCallState) -> BaseException | None:
     outcome = retry_state.outcome
     if outcome is not None and outcome.failed:
-        exc = outcome.exception()
-        if isinstance(exc, AdapterError) and exc.retry_after_s is not None:
-            return exc.retry_after_s
-    exp_cap = min(_BACKOFF_CAP_S, _BACKOFF_BASE_S * (2 ** max(0, retry_state.attempt_number - 1)))
-    return random.uniform(0.0, exp_cap)
+        return outcome.exception()
+    return None
+
+
+def _make_wait(settings: LLMAdapterSettings) -> Callable[[RetryCallState], float]:
+    def wait(retry_state: RetryCallState) -> float:
+        value = compute_wait(
+            _last_exception(retry_state),
+            retry_state.attempt_number,
+            base_s=settings.retry_backoff_base_s,
+            cap_s=settings.retry_backoff_cap_s,
+        )
+        remaining = settings.retry_max_total_wait_s - retry_state.idle_for
+        return max(0.0, min(value, remaining))
+
+    return wait
+
+
+def _make_stop(settings: LLMAdapterSettings, max_retries: int) -> Callable[[RetryCallState], bool]:
+    """Stop when the retry count or the bounded total wait is used up."""
+
+    def stop(retry_state: RetryCallState) -> bool:
+        exc = _last_exception(retry_state)
+        budget = allowed_retries(exc, max_retries, settings.rate_limit_max_retries)
+        if retry_state.attempt_number > budget:
+            return True
+        needed = plan_wait(
+            exc,
+            retry_state.attempt_number,
+            base_s=settings.retry_backoff_base_s,
+            cap_s=settings.retry_backoff_cap_s,
+        )
+        return retry_state.idle_for + needed > settings.retry_max_total_wait_s
+
+    return stop
+
+
+def _acquire_slot_sync(request: LLMRequest[Any], settings: LLMAdapterSettings) -> None:
+    limiter = limiter_for(request.provider, request.model, settings.requests_per_minute)
+    if limiter is not None:
+        limiter.acquire()
+
+
+async def _acquire_slot_async(request: LLMRequest[Any], settings: LLMAdapterSettings) -> None:
+    limiter = limiter_for(request.provider, request.model, settings.requests_per_minute)
+    if limiter is not None:
+        await limiter.aacquire()
 
 
 def _error_status(exc: AdapterError) -> CallLogStatus:
@@ -421,6 +467,7 @@ def _repair_sync[T: BaseModel](
     repair_num = _repair_attempt_number(request, attempt_num)
     start = time.monotonic()
     try:
+        _acquire_slot_sync(request, settings)
         raw = dispatch_sync(repair_request, api_key, settings, http_client)
     except _HANDLED_DISPATCH_ERRORS as exc:
         latency = max(0, round((time.monotonic() - start) * 1000))
@@ -472,6 +519,7 @@ async def _repair_async[T: BaseModel](
     repair_num = _repair_attempt_number(request, attempt_num)
     start = time.monotonic()
     try:
+        await _acquire_slot_async(request, settings)
         raw = await dispatch_async(repair_request, api_key, settings, http_client)
     except _HANDLED_DISPATCH_ERRORS as exc:
         latency = max(0, round((time.monotonic() - start) * 1000))
@@ -518,9 +566,10 @@ def call_structured[T: BaseModel](
     total_start = time.monotonic()
 
     retrying = Retrying(
-        stop=stop_after_attempt(request.max_retries + 1),
-        wait=_compute_retry_wait,
+        stop=_make_stop(resolved_settings, request.max_retries),
+        wait=_make_wait(resolved_settings),
         retry=retry_if_exception(_is_retryable),
+        sleep=get_clock().sleep,
         reraise=True,
     )
 
@@ -529,6 +578,7 @@ def call_structured[T: BaseModel](
             attempt_num = attempt.retry_state.attempt_number
             attempt_start = time.monotonic()
             try:
+                _acquire_slot_sync(request, resolved_settings)
                 raw = dispatch_sync(send_request, api_key, resolved_settings, http_client)
             except _HANDLED_DISPATCH_ERRORS as exc:
                 attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))
@@ -590,9 +640,10 @@ async def acall_structured[T: BaseModel](
     total_start = time.monotonic()
 
     retrying = AsyncRetrying(
-        stop=stop_after_attempt(request.max_retries + 1),
-        wait=_compute_retry_wait,
+        stop=_make_stop(resolved_settings, request.max_retries),
+        wait=_make_wait(resolved_settings),
         retry=retry_if_exception(_is_retryable),
+        sleep=get_clock().asleep,
         reraise=True,
     )
 
@@ -601,6 +652,7 @@ async def acall_structured[T: BaseModel](
             attempt_num = attempt.retry_state.attempt_number
             attempt_start = time.monotonic()
             try:
+                await _acquire_slot_async(request, resolved_settings)
                 raw = await dispatch_async(send_request, api_key, resolved_settings, http_client)
             except _HANDLED_DISPATCH_ERRORS as exc:
                 attempt_latency = max(0, round((time.monotonic() - attempt_start) * 1000))

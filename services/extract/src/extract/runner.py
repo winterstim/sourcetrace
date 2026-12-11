@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from core_verify import (
+    DEFAULT_HTML_PAGE_MAX_CHARS,
     DocumentParseError,
     FieldCandidate,
     ReasonCode,
@@ -313,6 +314,11 @@ def verify_candidates_file(
         doc_id,
         render_png_dir=render_png_dir,
         cache_dir=cache_dir,
+        html_page_max_chars=(
+            settings.extract_html_page_max_chars
+            if settings is not None
+            else DEFAULT_HTML_PAGE_MAX_CHARS
+        ),
     )
     return verify_extraction(parsed_doc, candidates, locale_hint=locale_hint)
 
