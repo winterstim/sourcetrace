@@ -48,15 +48,37 @@ def _format_system_prompt(doc_type: DocTypeSpec) -> str:
     )
 
 
+_TABLE_DUPLICATE_COVERAGE = 0.9
+
+
+def _table_is_duplicate_of_tokens(table: list[list[str]], token_words: frozenset[str]) -> bool:
+    """True when (nearly) every word of the table already appears in the page tokens."""
+    words = [word for row in table for cell in row for word in cell.split()]
+    if not words:
+        return True
+    covered = sum(1 for word in words if word in token_words)
+    return covered / len(words) >= _TABLE_DUPLICATE_COVERAGE
+
+
 def _format_page_tables(page: ParsedPage) -> str:
+    """Render tables whose text is not already present in the page tokens.
+
+    Tables extracted from the same words the token stream carries only repeat those tokens
+    (without citable IDs), so they are skipped to save prompt tokens.
+    """
     if not page.tables:
         return ""
+    token_words = frozenset(token.text for token in page.tokens)
     blocks: list[str] = []
     for table_idx, table in enumerate(page.tables, start=1):
+        if _table_is_duplicate_of_tokens(table, token_words):
+            continue
         row_lines = [
             " | ".join(cell for cell in row[:_MAX_TABLE_COLS]) for row in table[:_MAX_TABLE_ROWS]
         ]
         blocks.append(f"[Table {table_idx}]\n" + "\n".join(row_lines))
+    if not blocks:
+        return ""
     return "\n\nTables on page:\n" + "\n\n".join(blocks)
 
 

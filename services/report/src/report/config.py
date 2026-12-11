@@ -18,9 +18,18 @@ class ReportSettings(BasePlatformSettings):
     google_service_account_json: SecretStr = SecretStr("")
     google_sheet_id: str = ""
     scan_allowlist: tuple[str, ...] = ()
+    min_verified_values: int = Field(default=1, ge=0)
+    sec_user_agent: SecretStr = SecretStr("")
+    latest_manifest_path: Path | None = None
 
     def pages_source_dir(self) -> Path:
         """Return the directory holding rendered page PNGs."""
         if self.pages_dir is not None:
             return self.pages_dir
         return self.artifacts_pages_dir()
+
+    def manifest_path(self) -> Path:
+        """Path of the ingest manifest that names the documents currently in scope."""
+        if self.latest_manifest_path is not None:
+            return self.latest_manifest_path
+        return self.ingest_root() / "manifests" / "latest.manifest.json"

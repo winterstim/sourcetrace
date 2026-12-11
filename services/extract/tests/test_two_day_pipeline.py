@@ -138,5 +138,5 @@ def test_unchanged_extract_rerun_keeps_citation_ids_and_verified_at(
     run_extract(settings=clean_extract_env)
     first = snapshot()
     assert first
-    run_extract(settings=clean_extract_env)
+    run_extract(settings=clean_extract_env, force=True)
     assert snapshot() == first

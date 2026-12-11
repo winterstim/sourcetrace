@@ -80,9 +80,16 @@ def test_target_html_writes_only_the_site(report_settings: ReportSettings, seed:
 
 
 def test_empty_database_still_builds(report_settings: ReportSettings) -> None:
-    result = build_report(report_settings, skip_sheets=True)
+    empty_ok = report_settings.model_copy(update={"min_verified_values": 0})
+    result = build_report(empty_ok, skip_sheets=True)
     assert result.targets["html"] == "published"
     assert (report_settings.dist_dir / "site" / "data" / "values.json").read_text() == "[]\n"
+    html = (report_settings.dist_dir / "site" / "index.html").read_text()
+    # No facts: no vacuous coverage headline, and the empty tables say so in words.
+    assert "values with a highlighted source" not in html
+    assert "No documents have been verified yet." in html
+    assert "Nothing is waiting for review." in html
+    assert 'id="benchmark"' not in html
 
 
 def test_sheets_target_calls_the_exporter_with_the_env_secret(

@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from report.config import ReportSettings
 from report.facts import anchor_ids, is_cited
 from report.images import bbox_to_rect, convert_page_to_webp, page_asset_name, validate_bbox
+from report.labels import document_title
 from report.models import (
     Fact,
     ReconBatchOut,
@@ -113,10 +114,12 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
     ids = anchor_ids(data.facts)
     pages: dict[tuple[str, int], SitePage] = {}
     doc_types: dict[str, str] = {}
+    doc_facts: dict[str, list[Fact]] = {}
     doc_value_ids: dict[str, list[str]] = {}
 
     for fact, value_id in zip(data.facts, ids, strict=True):
         doc_types[fact.doc_id] = fact.doc_type
+        doc_facts.setdefault(fact.doc_id, []).append(fact)
         doc_value_ids.setdefault(fact.doc_id, []).append(value_id)
         result.values.append(
             SiteValue(
@@ -166,6 +169,7 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
             SiteDocument(
                 doc_id=doc_id,
                 doc_type=doc_types[doc_id],
+                title=document_title(doc_types[doc_id], doc_id, doc_facts[doc_id]),
                 pages=[pages[key] for key in sorted(pages) if key[0] == doc_id],
                 value_ids=doc_value_ids[doc_id],
             )

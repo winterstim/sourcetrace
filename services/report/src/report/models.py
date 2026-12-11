@@ -95,6 +95,16 @@ class ReportData:
             return ""
         return max(fact.verified_at for fact in self.facts).isoformat()
 
+    def restricted_to(self, doc_ids: frozenset[str]) -> "ReportData":
+        """A copy limited to the given documents; counts-only review rows are unchanged."""
+        return ReportData(
+            facts=[f for f in self.facts if f.doc_id in doc_ids],
+            reviews=self.reviews,
+            bench=self.bench,
+            recon=self.recon,
+            conflicts=[c for c in self.conflicts if c.doc_id in doc_ids],
+        )
+
 
 class SitePage(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -110,6 +120,7 @@ class SiteDocument(BaseModel):
 
     doc_id: str
     doc_type: str
+    title: str
     pages: list[SitePage]
     value_ids: list[str]
 

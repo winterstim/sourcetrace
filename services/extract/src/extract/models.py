@@ -164,6 +164,7 @@ class DocumentExtractionOutcome:
     started_at: datetime
     finished_at: datetime
     error_detail: str | None = None
+    provider_unavailable: bool = False
 
 
 @dataclass(slots=True)
@@ -191,6 +192,7 @@ class ExtractRunSummary:
     refusal_rate: float
     ocr_page_rate: float
     document_outcomes: list[DocumentExtractionOutcome] = field(default_factory=list)
+    docs_skipped: int = 0
 
 
 @dataclass(slots=True)

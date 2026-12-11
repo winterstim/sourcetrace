@@ -21,7 +21,9 @@ class ExtractSettings(BasePlatformSettings):
     extract_chunking_enabled: bool = True
     extract_chunk_max_chars: int = Field(default=40_000, gt=0)
     extract_chunk_max_pages: int = Field(default=4, gt=0)
-    extract_max_pages_selected: int = Field(default=12, gt=0)
+    extract_max_pages_selected: int = Field(default=6, gt=0)
+    extract_page_score_cutoff: float = Field(default=0.3, ge=0.0, le=1.0)
+    extract_optional_field_chunks: int = Field(default=2, ge=1)
     extract_json_repair_retry: bool = True
     extract_html_page_max_chars: int = Field(default=DEFAULT_HTML_PAGE_MAX_CHARS, gt=0)
     extract_requests_per_minute: int = Field(default=0, ge=0)
@@ -30,6 +32,9 @@ class ExtractSettings(BasePlatformSettings):
     extract_retry_max_total_wait_s: float = Field(default=180.0, ge=0.0)
     extract_rate_limit_max_retries: int = Field(default=8, ge=0)
     extract_structured_output_overrides: str = ""
+    extract_breaker_failure_threshold: int = Field(default=3, ge=1)
+    extract_breaker_cooldown_s: float = Field(default=300.0, ge=0.0)
+    extract_gemini_thinking_budget: int | None = Field(default=0, ge=0)
 
     openai_api_key: SecretStr = SecretStr("")
     anthropic_api_key: SecretStr = SecretStr("")
@@ -64,4 +69,7 @@ class ExtractSettings(BasePlatformSettings):
             retry_max_total_wait_s=self.extract_retry_max_total_wait_s,
             rate_limit_max_retries=self.extract_rate_limit_max_retries,
             structured_output_overrides=self.extract_structured_output_overrides,
+            breaker_failure_threshold=self.extract_breaker_failure_threshold,
+            breaker_cooldown_s=self.extract_breaker_cooldown_s,
+            gemini_thinking_budget=self.extract_gemini_thinking_budget,
         )

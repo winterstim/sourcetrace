@@ -210,3 +210,46 @@ class ProviderHTTPError(AdapterError):
             provider_request_id=provider_request_id,
         )
         self.status_code = status_code
+
+
+class ProviderUnavailableError(AdapterError):
+    """Raised without retrying when a provider is known to be unusable for now.
+
+    Used when the circuit breaker for a provider/model is open after repeated exhausted
+    retryable failures, and when a provider reports an exhausted per-day quota.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider: str = "",
+        model: str = "",
+        cooldown_remaining_s: float | None = None,
+    ) -> None:
+        super().__init__(message, retryable=False)
+        self.provider = provider
+        self.model = model
+        self.cooldown_remaining_s = cooldown_remaining_s
+
+
+class TruncatedOutputError(AdapterError):
+    """Raised without retrying or repairing when the model stopped at its output token limit."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        raw_text: str = "",
+        provider_request_id: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            retryable=False,
+            provider_request_id=provider_request_id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+        self.raw_text = raw_text

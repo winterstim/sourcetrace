@@ -27,6 +27,7 @@ from extract.models import (
     ExtractStatusReport,
 )
 from extract.store import (
+    completed_doc_keys,
     fetch_documents_by_ids,
     load_manifest_documents,
     persist_document_extraction,
@@ -113,6 +114,7 @@ def _record_ctx_metrics(ctx: RunContext, summary: ExtractRunSummary) -> None:
     ctx.set_metric("docs_succeeded", summary.docs_succeeded)
     ctx.set_metric("docs_partial", summary.docs_partial)
     ctx.set_metric("docs_failed", summary.docs_failed)
+    ctx.set_metric("docs_skipped", summary.docs_skipped)
     ctx.set_metric("total_fields", summary.total_fields)
     ctx.set_metric("verified_fields", summary.verified_fields)
     ctx.set_metric("review_fields", summary.review_fields)
@@ -139,6 +141,7 @@ def _build_run_summary(
     docs_failed: int,
     outcomes: list[DocumentExtractionOutcome],
     duration_ms: int,
+    docs_skipped: int = 0,
 ) -> ExtractRunSummary:
     total_fields = sum(o.total_fields for o in outcomes)
     verified_fields = sum(len(o.verified_fields) for o in outcomes)
@@ -182,7 +185,34 @@ def _build_run_summary(
         refusal_rate=(round(refused_fields / total_fields, 4) if total_fields > 0 else 0.0),
         ocr_page_rate=(round(ocr_pages / total_pages, 4) if total_pages > 0 else 0.0),
         document_outcomes=outcomes,
+        docs_skipped=docs_skipped,
     )
+
+
+def _skip_unchanged_documents(
+    docs: list[DocumentInput],
+    *,
+    settings: ExtractSettings,
+    extractor_id: str,
+) -> tuple[list[DocumentInput], list[DocumentInput]]:
+    """Split off documents already extracted to 'completed' for this schema and extractor.
+
+    doc_id is the content hash, so a completed row means the same bytes were fully extracted
+    already. Partial and failed documents are not skipped and get retried.
+    """
+    if not docs:
+        return [], []
+    done = completed_doc_keys(settings, [d.doc_id for d in docs], extractor_id=extractor_id)
+    todo: list[DocumentInput] = []
+    skipped: list[DocumentInput] = []
+    for doc in docs:
+        try:
+            schema_version = get_doc_type(doc.doc_type).schema_version
+        except UnknownDocTypeError:
+            todo.append(doc)
+            continue
+        (skipped if (doc.doc_id, schema_version) in done else todo).append(doc)
+    return todo, skipped
 
 
 def run_extract(
@@ -195,8 +225,13 @@ def run_extract(
     model: str | None = None,
     settings: ExtractSettings | None = None,
     trigger: str = "cli",
+    force: bool = False,
 ) -> ExtractRunSummary:
-    """Execute document parsing, LLM extraction, deterministic verification, and persistence."""
+    """Execute document parsing, LLM extraction, deterministic verification, and persistence.
+
+    Documents already extracted to ``completed`` with the same schema version and extractor are
+    skipped before any LLM call unless ``force`` is set.
+    """
     resolved_settings = settings if settings is not None else ExtractSettings()
     logger = configure_logging("extract", resolved_settings)
     extra_secrets = collect_secret_values(resolved_settings)
@@ -207,6 +242,22 @@ def run_extract(
         doc_type=doc_type,
         limit=limit,
     )
+
+    extractor_id = f"{provider or resolved_settings.extract_provider}:" + (
+        model or resolved_settings.extract_model
+    )
+    skipped_docs: list[DocumentInput] = []
+    if not force:
+        docs, skipped_docs = _skip_unchanged_documents(
+            docs, settings=resolved_settings, extractor_id=extractor_id
+        )
+        for skipped in skipped_docs:
+            logger.info(
+                "extract_document_skipped_unchanged",
+                doc_id=skipped.doc_id,
+                doc_type=skipped.doc_type,
+                extractor_id=extractor_id,
+            )
 
     start_mono = time.monotonic()
 
@@ -229,7 +280,7 @@ def run_extract(
                     ],
                 )
 
-            for doc in docs:
+            for position, doc in enumerate(docs):
                 try:
                     outcome = extract_document(
                         doc,
@@ -272,6 +323,18 @@ def run_extract(
                     docs_partial += 1
                 else:
                     docs_failed += 1
+                if outcome.provider_unavailable:
+                    # The provider is down for now: do not burn time on the remaining documents.
+                    remaining = docs[position + 1 :]
+                    docs_failed += len(remaining)
+                    for left in remaining:
+                        logger.error(
+                            "extract_document_skipped_provider_unavailable",
+                            run_id=str(ctx.run_id),
+                            doc_id=left.doc_id,
+                            doc_type=left.doc_type,
+                        )
+                    break
 
             duration_ms = max(0, round((time.monotonic() - start_mono) * 1000))
             summary = _build_run_summary(
@@ -282,6 +345,7 @@ def run_extract(
                 docs_failed=docs_failed,
                 outcomes=outcomes,
                 duration_ms=duration_ms,
+                docs_skipped=len(skipped_docs),
             )
             _record_ctx_metrics(ctx, summary)
             if summary.status == "failed":

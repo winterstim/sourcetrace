@@ -4,7 +4,7 @@ import time
 import unicodedata
 from decimal import Decimal
 
-from core_verify.models import FieldCandidate, TokenCitation
+from core_verify.models import BBoxNorm, FieldCandidate, TokenCitation
 from mcp_bench.config import MCPBenchSettings
 from mcp_bench.manifest import LoadedManifest
 from mcp_bench.models import (
@@ -16,6 +16,7 @@ from mcp_bench.models import (
     ManifestDocument,
     PageTokenOut,
 )
+from mcp_bench.scorer import compute_bbox_iou
 from mcp_bench.server import (
     BenchSession,
     handle_get_document,
@@ -47,7 +48,7 @@ def _candidate_numeric_forms(expected: ExpectedFieldSpec) -> list[str]:
     return forms
 
 
-def _find_tokens_for_expected(
+def _first_match_for_expected(
     tokens: list[PageTokenOut],
     expected: ExpectedFieldSpec,
 ) -> list[PageTokenOut]:
@@ -104,6 +105,40 @@ def _find_tokens_for_expected(
                     break
 
     return []
+
+
+def _union_bbox(tokens: list[PageTokenOut]) -> BBoxNorm:
+    return (
+        min(t.bbox_norm[0] for t in tokens),
+        min(t.bbox_norm[1] for t in tokens),
+        max(t.bbox_norm[2] for t in tokens),
+        max(t.bbox_norm[3] for t in tokens),
+    )
+
+
+def _find_tokens_for_expected(
+    tokens: list[PageTokenOut],
+    expected: ExpectedFieldSpec,
+) -> list[PageTokenOut]:
+    """Pick the occurrence of the expected value that sits where the golden box says it is.
+
+    The same text can appear more than once on a page (a header and a footer reference), and the
+    order of OCR tokens differs between machines, so "the first match" is not deterministic.
+    Choosing the occurrence with the best overlap with the golden box is.
+    """
+    best: list[PageTokenOut] = []
+    best_iou = -1.0
+    position = 0
+    while position < len(tokens):
+        found = _first_match_for_expected(tokens[position:], expected)
+        if not found:
+            break
+        iou = compute_bbox_iou(_union_bbox(found), expected.bbox_norm)
+        if iou > best_iou:
+            best, best_iou = found, iou
+        first_index = next(i for i in range(position, len(tokens)) if tokens[i] is found[0])
+        position = first_index + 1
+    return best
 
 
 async def _run_offline_session_async(

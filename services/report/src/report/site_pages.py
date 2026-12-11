@@ -3,6 +3,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
+from report.labels import reason_label, source_label, value_caption
 from report.models import SiteBenchmarkRow, SiteCitation, SiteDocument, SiteValue
 from report.site_data import SiteData
 
@@ -10,8 +11,8 @@ TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
 STATIC_FILES = ("style.css", "proof-link.js")
 
 SENTENCE = (
-    "SourceTrace reads documents and proves every number it reports by pointing at the exact "
-    "spot on the source page."
+    "SourceTrace reads documents and locates each reported number at its exact spot on the "
+    "source page."
 )
 
 API_REQUEST_EXAMPLE = """curl -X POST https://your-host.example/v1/extract \\
@@ -28,6 +29,11 @@ WEBHOOK_EXAMPLE = """POST https://hooks.example.com/sourcetrace   (n8n or Zapier
      "bbox_norm": [0.62, 0.81, 0.78, 0.84]}
   ]
 }"""
+
+INTEGRATION_NOTE = (
+    "Illustrative integration shape. This is a sketch of how a hosted API and webhook could "
+    "look. No hosted API or webhook is available yet."
+)
 
 BENCHMARK_HEADERS = (
     "Runner",
@@ -96,10 +102,10 @@ def _environment() -> Environment:
 
 
 def _doc_title(document: SiteDocument) -> str:
-    return f"{document.doc_type} {document.doc_id[:8]}"
+    return document.title
 
 
-def _hero(site: SiteData) -> dict[str, object] | None:
+def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
     by_value: dict[str, SiteValue] = {value.value_id: value for value in site.values}
     pages = {(doc.doc_id, page.page_num): page for doc in site.documents for page in doc.pages}
     for citation in site.citations:
@@ -112,7 +118,13 @@ def _hero(site: SiteData) -> dict[str, object] | None:
             "width": page.width,
             "height": page.height,
             "rect": _rect_view(citation),
-            "caption": f"{value.field_path}: {value.value_raw}",
+            "caption": value_caption(
+                titles[citation.doc_id],
+                value.field_path,
+                value.value_raw,
+                value.currency,
+                value.value_normalized,
+            ),
             "href": f"docs/{citation.doc_id}.html#{citation.value_id}",
         }
     return None
@@ -129,19 +141,24 @@ def render_site(site: SiteData, site_dir: Path) -> None:
     for name in STATIC_FILES:
         (assets / name).write_bytes((TEMPLATES_DIR / name).read_bytes())
 
+    titles = {doc.doc_id: doc.title for doc in site.documents}
+    headline = [{"value": str(metrics.verified_values), "label": "verified values"}]
+    if metrics.verified_values > 0:
+        headline.append(
+            {"value": _percent(metrics.bbox_coverage), "label": "values with a highlighted source"}
+        )
+    headline.append(
+        {
+            "value": f"{metrics.reconciliation_conserved} of {metrics.reconciliation_batches}",
+            "label": "reconciliation batches with every row accounted for",
+        }
+    )
     index_context = {
         "prefix": "",
         "title": "SourceTrace",
         "sentence": SENTENCE,
-        "headline": [
-            {"value": str(metrics.verified_values), "label": "verified values"},
-            {"value": _percent(metrics.bbox_coverage), "label": "values with a highlighted source"},
-            {
-                "value": f"{metrics.reconciliation_conserved} of {metrics.reconciliation_batches}",
-                "label": "reconciliation batches with every row accounted for",
-            },
-        ],
-        "hero": _hero(site),
+        "headline": headline,
+        "hero": _hero(site, titles),
         "documents": [
             {
                 "href": f"docs/{doc.doc_id}.html",
@@ -153,9 +170,10 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         "benchmark_headers": BENCHMARK_HEADERS,
         "benchmark_rows": [_benchmark_row(row) for row in site.benchmark],
         "review_rows": [
-            [row.source_service, row.reason_code, str(row.item_count)]
+            [source_label(row.source_service), reason_label(row.reason_code), str(row.item_count)]
             for row in metrics.review_queue
         ],
+        "integration_note": INTEGRATION_NOTE,
         "api_request": API_REQUEST_EXAMPLE,
         "webhook": WEBHOOK_EXAMPLE,
     }

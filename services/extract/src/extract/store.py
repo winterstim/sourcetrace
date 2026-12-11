@@ -525,20 +525,61 @@ def _reconcile_stale_rows(
     *,
     doc_id: str,
     schema_version: str,
-    verified_paths: list[str],
     review_paths: list[str],
 ) -> None:
-    for table_name, keep_paths in (
-        ("verified_extractions", verified_paths),
-        ("review_queue", review_paths),
-    ):
-        _delete_stale_table_rows(
-            conn,
-            table_name,
-            doc_id=doc_id,
-            schema_version=schema_version,
-            keep_paths=keep_paths,
-        )
+    """Drop review rows the new run no longer raises.
+
+    Verified rows are never deleted here: a verified (doc_id, schema_version, field_path) is
+    only ever replaced when a later run verifies a different value for that path (the upsert).
+    A failed or schema-invalid run therefore cannot erase earlier verified facts; doc_id is the
+    content hash, so changed content arrives as a different doc_id.
+    """
+    _delete_stale_table_rows(
+        conn,
+        "review_queue",
+        doc_id=doc_id,
+        schema_version=schema_version,
+        keep_paths=review_paths,
+    )
+
+
+def _existing_paths(
+    conn: psycopg.Connection[Any], *, doc_id: str, schema_version: str
+) -> tuple[set[str], set[str]]:
+    verified = {
+        str(row[0])
+        for row in conn.execute(
+            "SELECT field_path FROM extract.verified_extractions "
+            "WHERE doc_id = %s AND schema_version = %s",
+            (doc_id, schema_version),
+        ).fetchall()
+    }
+    queued = {
+        str(row[0])
+        for row in conn.execute(
+            "SELECT field_path FROM extract.review_queue WHERE doc_id = %s AND schema_version = %s",
+            (doc_id, schema_version),
+        ).fetchall()
+    }
+    return verified, queued
+
+
+def completed_doc_keys(
+    settings: ExtractSettings,
+    doc_ids: Sequence[str],
+    *,
+    extractor_id: str,
+) -> set[tuple[str, str]]:
+    """Return (doc_id, schema_version) pairs already extracted to 'completed' by this extractor."""
+    if not doc_ids:
+        return set()
+    with get_connection("extract", settings=settings) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT doc_id, schema_version FROM extract.extraction_runs "
+            "WHERE doc_id = ANY(%s) AND extractor_id = %s AND status = 'completed'",
+            (list(doc_ids), extractor_id),
+        ).fetchall()
+    return {(str(row[0]).strip(), str(row[1])) for row in rows}
 
 
 def persist_document_extraction(
@@ -562,19 +603,21 @@ def persist_document_extraction(
             review_count=len(dedup_review_items),
             refused_count=refused_count,
         )
+        # Verified facts are written first, so a provider failure later in the same document
+        # (or a partial run) never discards what earlier chunks already verified.
+        verified_paths = _upsert_verified_and_citations(
+            conn,
+            doc_run_id=doc_run_id,
+            outcome=outcome,
+            verified_fields=dedup_verified,
+        )
+        existing_verified, existing_queued = _existing_paths(
+            conn, doc_id=outcome.doc_id, schema_version=outcome.schema_version
+        )
         if any(item.reason_code == ReasonCode.LLM_ERROR for item in dedup_review_items):
-            # Transient provider failure: keep verified data and existing review rows intact,
-            # and only queue fields that have no verified value to shadow.
-            existing = {
-                str(row[0])
-                for row in conn.execute(
-                    "SELECT field_path FROM extract.verified_extractions "
-                    "WHERE doc_id = %s AND schema_version = %s "
-                    "UNION SELECT field_path FROM extract.review_queue "
-                    "WHERE doc_id = %s AND schema_version = %s",
-                    (outcome.doc_id, outcome.schema_version) * 2,
-                ).fetchall()
-            }
+            # Transient provider failure: keep existing review rows intact, and only queue
+            # fields that have neither a verified value nor a review row.
+            existing = existing_verified | existing_queued
             _upsert_review_queue(
                 conn,
                 doc_run_id=doc_run_id,
@@ -585,23 +628,19 @@ def persist_document_extraction(
             if not conn.autocommit:
                 conn.commit()
             return
-        verified_paths = _upsert_verified_and_citations(
-            conn,
-            doc_run_id=doc_run_id,
-            outcome=outcome,
-            verified_fields=dedup_verified,
-        )
+        # A previously verified value stays authoritative: do not queue a contradicting review
+        # row for a path whose verified fact this run did not replace.
+        retained = existing_verified - set(verified_paths)
         review_paths = _upsert_review_queue(
             conn,
             doc_run_id=doc_run_id,
             outcome=outcome,
-            review_items=dedup_review_items,
+            review_items=[i for i in dedup_review_items if i.field_path not in retained],
         )
         _reconcile_stale_rows(
             conn,
             doc_id=outcome.doc_id,
             schema_version=outcome.schema_version,
-            verified_paths=verified_paths,
             review_paths=review_paths,
         )
         if not conn.autocommit:

@@ -30,7 +30,7 @@ _BENCH_SQL = """
            docs_total, avg_accuracy, avg_verified_citation_rate, refusal_rate,
            total_cost_usd, avg_latency_ms
     FROM report.v_bench_comparison
-    WHERE status <> 'running'
+    WHERE status IN ('completed', 'partial')
     ORDER BY runner_name, model_id, client_version, started_at, run_id
 """
 

@@ -112,17 +112,23 @@ def test_subprocess_cwd_env_isolation_and_process_group_kill(
         "import os, signal, subprocess, sys, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         f"p = subprocess.Popen([sys.executable, '-c', {child_cmd!r}])\n"
-        f"open({str(pid_file)!r}, 'w').write(str(p.pid))\n"
+        f"tmp = {str(pid_file) + '.tmp'!r}\n"
+        "open(tmp, 'w').write(str(p.pid))\n"
+        f"os.replace(tmp, {str(pid_file)!r})\n"
         "time.sleep(30)\n"
     )
     timeout_outcome = run_isolated_subprocess(
         [sys.executable, "-c", spawn_script],
         cwd=work_dir,
         env=build_isolated_env(),
-        timeout_s=0.25,
+        # Long enough for two cold Python start-ups on a loaded machine; the sleeping script
+        # never exits on its own, so the timeout is what ends it.
+        timeout_s=3.0,
     )
     assert timeout_outcome.timed_out is True
     assert timeout_outcome.returncode is None
+    # The pid file is renamed into place, so it is either absent or complete.
+    assert pid_file.is_file(), "spawn script never recorded its grandchild"
     if pid_file.is_file():
         grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
         # Give OS a tiny moment to reap the process group after SIGKILL

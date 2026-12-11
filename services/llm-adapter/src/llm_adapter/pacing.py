@@ -66,6 +66,9 @@ def set_clock(clock: Clock | None) -> None:
     global _clock
     _clock = clock if clock is not None else SystemClock()
     reset_limiters()
+    from llm_adapter.breaker import reset_breakers
+
+    reset_breakers()
 
 
 def set_jitter_source(rng: random.Random | None) -> None:
