@@ -9,6 +9,7 @@ is cut by rows; its header rows are repeated on each continuation.
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from bs4 import BeautifulSoup, Tag
@@ -109,8 +110,67 @@ class _Unit:
         return self.scale_line() is not None
 
 
+class TextLine(list[str]):
+    """One visual line of words; ``starts`` holds the word indexes where a new table cell begins."""
+
+    __slots__ = ("starts",)
+
+    def __init__(self, words: Iterable[str] = (), starts: Iterable[int] = ()) -> None:
+        super().__init__(words)
+        self.starts: frozenset[int] = frozenset(starts)
+
+
 def _lines_of(text: str) -> list[list[str]]:
     return [words for raw in text.splitlines() if (words := raw.split())]
+
+
+def lines_of_element(root: Tag) -> list[list[str]]:
+    """Text lines of ``root`` in document order, with one line per table row.
+
+    Text outside tables gets one line per string. Consecutive strings of the same table row
+    share a line and remember where each cell starts, so the cells of a row stay together
+    instead of each landing on its own line. Words and their order are exactly those of
+    ``root.get_text()`` split on whitespace.
+    """
+    out: list[list[str]] = []
+    row: list[str] = []
+    starts: list[int] = []
+    row_key: int | None = None
+    cell_key: int | None = None
+
+    def flush() -> None:
+        nonlocal row, starts, row_key, cell_key
+        if row:
+            out.append(TextLine(row, starts))
+        row, starts, row_key, cell_key = [], [], None, None
+
+    for string in root.strings:
+        text_lines = _lines_of(str(string))
+        if not text_lines:
+            continue
+        tr: Tag | None = None
+        cell: Tag | None = None
+        for parent in string.parents:
+            if cell is None and parent.name in ("td", "th"):
+                cell = parent
+            if parent.name == "tr":
+                tr = parent
+                break
+            if parent is root:
+                break
+        if tr is None:
+            flush()
+            out.extend(TextLine(words) for words in text_lines)
+            continue
+        if id(tr) != row_key:
+            flush()
+            row_key = id(tr)
+        if row and id(cell) != cell_key:
+            starts.append(len(row))
+        cell_key = id(cell)
+        row.extend(word for words in text_lines for word in words)
+    flush()
+    return out
 
 
 def _int_attr(cell: Tag, name: str) -> int:
@@ -238,7 +298,7 @@ def _row_atoms(table_el: Tag) -> list[_Unit]:
         row = [" ".join(cell.get_text(" ", strip=True).split()) for cell in cells]
         if not any(row):
             continue
-        lines = _lines_of(tr.get_text("\n"))
+        lines = lines_of_element(tr)
         layout = _layout_of(tr, [(row, cells)], word_spans(tr), row_spans=row_spans)
         atoms.append(_Unit(lines=lines, tables=[[row]], layouts=[layout], is_table=True))
     return atoms
@@ -302,7 +362,7 @@ def _walk(
         if child.name == "hr" or _BREAK_BEFORE_RE.search(style):
             state["pending"] = True
         if child.name == "table":
-            lines = _lines_of(child.get_text("\n"))
+            lines = lines_of_element(child)
             if lines:
                 tables, layouts = tables_with_layouts(child)
                 unit = _Unit(
@@ -328,7 +388,7 @@ def _walk(
                 if text:
                     out.append(
                         _Unit(
-                            lines=_lines_of(child.get_text("\n")),
+                            lines=lines_of_element(child),
                             heading=_is_heading(child, text),
                             boundary=state["pending"],
                         )

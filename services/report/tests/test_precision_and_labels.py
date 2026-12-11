@@ -41,6 +41,21 @@ def test_html_boxes_are_line_level_and_pdf_boxes_are_exact(
     assert metrics["exact_highlight_rate"] == round(1 / 3, 6)
 
 
+def test_html_citations_from_exact_geometry_are_token_precise(
+    report_settings: ReportSettings, seed: Seeder, conn
+) -> None:
+    exact = seed.document("html-exact", mime_type=HTML, form_type="10-K")
+    seed.value(exact, "total_revenue", "482,500", bbox=(0.30, 0.30, 0.36, 0.31))
+    old = seed.document("html-old", mime_type=HTML, form_type="10-K")
+    seed.value(old, "total_revenue", "482,500", bbox=(0.08, 0.30, 0.92, 0.32))
+    conn.execute(
+        "UPDATE extract.citations SET bbox_precision = 'token' WHERE doc_id = %s", (exact,)
+    )
+    conn.commit()
+    precision = {f.doc_id: f.bbox_precision for f in load_report_data(conn).facts}
+    assert precision == {exact: "token", old: "line"}
+
+
 def test_site_copy_separates_exact_from_line_level(
     report_settings: ReportSettings, seed: Seeder
 ) -> None:

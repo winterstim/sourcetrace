@@ -36,11 +36,15 @@ class Fact:
     provenance_detail: str | None = None
     mime_type: str | None = None
     form_type: str | None = None
+    citation_precision: str | None = None
 
     @property
     def bbox_precision(self) -> BBoxPrecision:
-        """Only boxes measured on a real PDF page are token-precise; anything else is a line."""
-        return "token" if self.mime_type == PDF_MIME else "line"
+        """Token-precise when measured on a PDF page or on exact word geometry (HTML parsed
+        with it, recorded on the citation); rows from older parses stay line-level."""
+        if self.mime_type == PDF_MIME or self.citation_precision == "token":
+            return "token"
+        return "line"
 
     @property
     def from_metadata(self) -> bool:

@@ -622,6 +622,72 @@ def judge_citation(
     return _prose_judgement(page, numeric, doc)
 
 
+_BLOCK_HEADING_MAX_CHARS = 60
+
+
+def _block_heading(row: list[str]) -> str | None:
+    """The label of a text-only row that names a block of rows, such as a segment."""
+    if not row or any(cell.strip() for cell in row[1:]):
+        return None
+    label = " ".join(row[0].split())
+    if (
+        not label
+        or len(label) > _BLOCK_HEADING_MAX_CHARS
+        or label.endswith(":")
+        or _has_digit(label)
+        or parse_dates(label)
+        or _PERIODISH_RE.search(label)
+        or is_scale_or_unit_note(label)
+    ):
+        return None
+    return label
+
+
+def _row_key(label: str) -> str:
+    return " ".join(label.lower().rstrip(":").split())
+
+
+def segment_row_problem(page: ParsedPage, token_ids: list[str]) -> str | None:
+    """Reject a consolidated-total citation that sits inside a named segment block.
+
+    Segment tables list the same line items (revenue, operating income) once per segment,
+    each block opened by a text-only row naming the segment, and once more for the total. A
+    cell of a block whose heading is not a total or consolidated heading belongs to one
+    segment, whatever its row label says. Tables whose rows are not repeated per block are
+    not segment tables and are left alone.
+    """
+    layouts = page.table_layouts
+    if layouts is None:
+        return None
+    indexes = {token.token_id: i for i, token in enumerate(page.tokens)}
+    cited = [indexes[t] for t in token_ids if t in indexes]
+    located = _locate(page, cited) if cited else None
+    if located is None:
+        return None
+    t, row_i, _cell_i = located
+    table = page.tables[t]
+    if row_i >= len(table) or _block_heading(table[row_i]) is not None:
+        return None
+    blocks: list[tuple[str | None, set[str]]] = [(None, set())]
+    row_block = 0
+    for i, row in enumerate(table):
+        heading = _block_heading(row)
+        if heading is not None:
+            blocks.append((heading, set()))
+            continue
+        if row and row[0].strip() and any(_has_digit(cell) for cell in row[1:]):
+            blocks[-1][1].add(_row_key(row[0]))
+        if i == row_i:
+            row_block = len(blocks) - 1
+    heading, _keys = blocks[row_block]
+    if heading is None or _TOTAL_LABEL_RE.search(heading):
+        return None
+    label = _row_key(table[row_i][0])
+    if sum(1 for _h, keys in blocks if label in keys) < 2:
+        return None
+    return f"cited cell is inside the segment block {heading!r}, not the consolidated total"
+
+
 def _table_wide_period_problem(
     table: list[list[str]],
     layout: TableLayout,
@@ -663,14 +729,17 @@ def apply_period_guard(
     period_field_paths: Collection[str],
     *,
     doc_period: DocumentPeriod | None = None,
+    total_field_paths: Collection[str] = (),
 ) -> tuple[list[FieldCandidate], list[RejectedField]]:
     """Reject candidates whose cited cell or sentence is not in the report period.
 
     ``doc_period`` carries the period end and form of the report; without it both are read
-    from the cover page.
+    from the cover page. ``total_field_paths`` lists fields that must be a consolidated total:
+    a cell inside a named segment block of a table is rejected for them.
     """
     paths = set(period_field_paths)
-    if not paths:
+    totals = set(total_field_paths)
+    if not paths and not totals:
         return list(candidates), []
     pages = {page.page_num: page for page in parsed_doc.pages}
     period = doc_period if doc_period is not None else document_period(parsed_doc)
@@ -686,7 +755,26 @@ def apply_period_guard(
             and page is not None
         ):
             problem = judge_citation(page, candidate.citation.token_ids, period).problem
-        if problem is None:
+        segment: str | None = None
+        if (
+            problem is None
+            and candidate.field_path in totals
+            and candidate.status == "extracted"
+            and candidate.citation is not None
+            and page is not None
+        ):
+            segment = segment_row_problem(page, candidate.citation.token_ids)
+        if segment is not None:
+            rejected.append(
+                RejectedField(
+                    field_path=candidate.field_path,
+                    proposed_value=candidate.value,
+                    proposed_citation=candidate.citation,
+                    reason_code=ReasonCode.VALUE_MISMATCH,
+                    reason_detail=f"Segment mismatch: {segment}",
+                )
+            )
+        elif problem is None:
             safe.append(candidate)
         else:
             rejected.append(

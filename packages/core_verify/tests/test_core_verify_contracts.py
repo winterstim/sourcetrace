@@ -87,6 +87,7 @@ def test_contract_model_schemas_match_spec() -> None:
         "match_score",
         "provenance",
         "provenance_detail",
+        "bbox_precision",
     }
     assert set(RejectedField.model_fields.keys()) == {
         "field_path",
@@ -121,6 +122,7 @@ def test_contract_model_schemas_match_spec() -> None:
         "tokens_sha256",
         "image_path",
         "table_layouts",
+        "bbox_precision",
     }
 
 

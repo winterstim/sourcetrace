@@ -1,6 +1,6 @@
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -384,6 +384,7 @@ def _upsert_verified_and_citations(
                           AND c.source_quote = %s
                           AND c.match_method = %s
                           AND c.match_score = %s::real
+                          AND c.bbox_precision = %s
                      )"""
         )
         citation_params: tuple[Any, ...] = (
@@ -396,6 +397,7 @@ def _upsert_verified_and_citations(
                 field.source_quote,
                 field.match_method,
                 field.match_score,
+                field.bbox_precision,
             )
         )
         row = conn.execute(
@@ -466,9 +468,9 @@ def _upsert_verified_and_citations(
             """
             INSERT INTO extract.citations (
                 citation_id, extraction_id, doc_id, page_num,
-                bbox_norm, token_ids, source_quote, match_method, match_score
+                bbox_norm, token_ids, source_quote, match_method, match_score, bbox_precision
             )
-            VALUES (%s, %s, %s, %s, %s::real[], %s::text[], %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s::real[], %s::text[], %s, %s, %s, %s)
             """,
             (
                 _citation_id(outcome, field),
@@ -480,6 +482,7 @@ def _upsert_verified_and_citations(
                 field.source_quote,
                 field.match_method,
                 field.match_score,
+                field.bbox_precision,
             ),
         )
     return verified_paths
@@ -934,14 +937,25 @@ def apply_revalidation(
     *,
     kept: Sequence[StoredVerifiedValue],
     demoted: Sequence[tuple[StoredVerifiedValue, ReviewQueueItem]],
+    geometry: Mapping[UUID, tuple[Sequence[float], str]] | None = None,
 ) -> None:
-    """Stamp surviving values with the current guard version; demote the rest to review."""
+    """Stamp surviving values with the current guard version; demote the rest to review.
+
+    ``geometry`` maps a kept value to the box and precision measured on the page as it was
+    parsed now, so a citation keeps pointing at the same words on the re-rendered page.
+    """
     with get_connection("extract", settings=settings) as conn:
         if kept:
             conn.execute(
                 "UPDATE extract.verified_extractions SET guard_version = %s "
                 "WHERE extraction_id = ANY(%s)",
                 (GUARD_VERSION, [v.extraction_id for v in kept]),
+            )
+        for extraction_id, (bbox, precision) in (geometry or {}).items():
+            conn.execute(
+                "UPDATE extract.citations SET bbox_norm = %s::real[], bbox_precision = %s "
+                "WHERE extraction_id = %s",
+                (list(bbox), precision, extraction_id),
             )
         now = datetime.now(UTC)
         for value, item in demoted:

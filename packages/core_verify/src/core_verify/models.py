@@ -9,6 +9,7 @@ BBoxNorm = tuple[float, float, float, float]
 ValueType = Literal["number", "currency", "date", "string"]
 Provenance = Literal["document", "metadata"]
 RotationDeg = Literal[0, 90, 180, 270]
+BBoxPrecision = Literal["token", "line"]
 
 VALID_VALUE_TYPES: frozenset[str] = frozenset(get_args(ValueType))
 _DOC_ID_RE = re.compile(r"\A[0-9a-f]{64}\Z")
@@ -92,6 +93,9 @@ class ParsedPage(BaseModel):
     tokens_sha256: str
     image_path: str | None = None
     table_layouts: list[TableLayout] | None = None
+    # "token": every token box lies on the glyphs of that word. "line": boxes only locate the
+    # line. Pages cached before boxes were exact carry no value, which reads as "line".
+    bbox_precision: BBoxPrecision = "line"
 
 
 class ParsedDocument(BaseModel):
@@ -171,6 +175,7 @@ class VerifiedField(BaseModel):
     match_score: float
     provenance: Provenance = "document"
     provenance_detail: str | None = None
+    bbox_precision: BBoxPrecision = "line"
 
     @field_validator("bbox_norm")
     @classmethod

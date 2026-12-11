@@ -567,6 +567,7 @@ def revalidate_verified(
                 locale_hint=document.locale_hint,
                 scale_field_paths=[f.field_path for f in spec.fields if f.supports_scale],
                 period_field_paths=[f.field_path for f in spec.fields if f.latest_period_only],
+                total_field_paths=[f.field_path for f in spec.fields if f.consolidated_total],
             )
         except (DocumentParseError, UnknownDocTypeError, ExtractInputError, OSError) as exc:
             summary.docs_failed += 1
@@ -574,6 +575,7 @@ def revalidate_verified(
             continue
         summary.docs_checked += 1
         verdicts = {r.field_path: r for r in report.rejected}
+        measured = {v.field_path: v for v in report.verified}
         kept: list[StoredVerifiedValue] = []
         demoted: list[tuple[StoredVerifiedValue, ReviewQueueItem]] = []
         for value in values:
@@ -612,7 +614,19 @@ def revalidate_verified(
         summary.values_kept += len(kept)
         summary.values_demoted += len(demoted)
         if not dry_run:
-            apply_revalidation(resolved, kept=kept, demoted=demoted)
+            apply_revalidation(
+                resolved,
+                kept=kept,
+                demoted=demoted,
+                geometry={
+                    v.extraction_id: (
+                        measured[v.field_path].bbox_norm,
+                        measured[v.field_path].bbox_precision,
+                    )
+                    for v in kept
+                    if v.field_path in measured
+                },
+            )
         logger.info(
             "extract_revalidated_document",
             doc_id=doc_id,

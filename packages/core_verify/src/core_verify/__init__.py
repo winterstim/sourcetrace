@@ -35,7 +35,7 @@ from core_verify.verifier import verify_extraction, verify_extraction_with_scale
 
 # Version of the checks that decide whether a cited value is accepted. Bump it whenever a guard
 # changes what verifies, so that stored results made under older rules are not reused.
-GUARD_VERSION = "2026.12.11-3"
+GUARD_VERSION = "2026.12.12-4"
 
 __all__ = [
     "DEFAULT_HTML_PAGE_MAX_CHARS",

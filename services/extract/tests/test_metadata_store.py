@@ -134,3 +134,30 @@ def test_a_document_citation_replaces_metadata_provenance_cleanly(
         ).fetchone()
         assert row == ("document", None)
         assert conn.execute("SELECT count(*) FROM extract.citations").fetchone()[0] == 1  # type: ignore[index]
+
+
+def test_citation_box_precision_is_stored(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    tmp_path: Path,
+) -> None:
+    doc = _seed(clean_extract_env, seed_docs, tmp_path)
+    cited = VerifiedField(
+        field_path="cik",
+        value_raw="0000900001",
+        value_normalized="0000900001",
+        value_type="string",
+        page_num=1,
+        token_ids=["p1_t0003"],
+        bbox_norm=(0.1, 0.1, 0.2, 0.2),
+        source_quote="0000900001",
+        match_method="exact",
+        match_score=100.0,
+        bbox_precision="token",
+    )
+    outcome = _sample_outcome(doc.doc_id, verified=[cited], rejected=[])
+    outcome.doc_type = "sec_filing"
+    persist_document_extraction(clean_extract_env, run_id=uuid4(), outcome=outcome)
+    with get_connection("extract", settings=clean_extract_env) as conn:
+        stored = conn.execute("SELECT bbox_precision FROM extract.citations").fetchall()
+        assert stored == [("token",)]

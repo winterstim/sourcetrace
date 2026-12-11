@@ -529,6 +529,7 @@ def _extract_whole_document(
             locale_hint=doc.locale_hint,
             scale_field_paths=scale_paths,
             period_field_paths=_period_paths(doc_type_spec),
+            total_field_paths=_total_paths(doc_type_spec),
             document_period_end=record_end,
             document_form_type=record_form,
         )
@@ -601,6 +602,11 @@ def _extract_whole_document(
         error_detail=error_detail,
         provider_unavailable=provider_unavailable,
     )
+
+
+def _total_paths(doc_type_spec: DocTypeSpec) -> frozenset[str]:
+    """Fields that must be a consolidated total, never one segment's figure."""
+    return frozenset(f.field_path for f in doc_type_spec.fields if f.consolidated_total)
 
 
 def _period_paths(doc_type_spec: DocTypeSpec) -> frozenset[str]:
@@ -770,6 +776,7 @@ def _extract_in_chunks(
                 locale_hint=doc.locale_hint,
                 scale_field_paths=scale_paths,
                 period_field_paths=_period_paths(doc_type_spec),
+                total_field_paths=_total_paths(doc_type_spec),
                 document_period_end=record_end,
                 document_form_type=record_form,
             )

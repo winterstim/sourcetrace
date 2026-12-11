@@ -31,6 +31,7 @@ class FieldSpec:
     example: str | None = None
     keywords: tuple[str, ...] = ()
     latest_period_only: bool = False
+    consolidated_total: bool = False
     metadata_key: str | None = None
 
     def __post_init__(self) -> None:

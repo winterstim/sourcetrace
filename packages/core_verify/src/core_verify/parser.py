@@ -1,17 +1,26 @@
 import io
+import warnings
 from pathlib import Path
 from typing import Literal
 
 import pdfplumber
 import pymupdf
 import pytesseract
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
 from pdfminer.psexceptions import PSException
 from PIL import Image, ImageDraw
 
+from core_verify.html_layout import (
+    PAGE_H_PX,
+    PAGE_W_PX,
+    HtmlPageLayout,
+    layout_font,
+    layout_html_lines,
+)
 from core_verify.html_split import (
     DEFAULT_HTML_PAGE_MAX_CHARS,
     WordLayout,
+    lines_of_element,
     split_html_pages,
     tables_with_layouts,
 )
@@ -38,7 +47,6 @@ _MIN_NATIVE_CHARS = 30
 _PDF_MAGIC = b"%PDF-"
 _HTML_SNIFF_PREFIXES = (b"<!doctype html", b"<html", b"<head", b"<body")
 _TESSERACT_TIMEOUT_S = 30
-_HTML_MARGIN = 0.02
 _LETTER_WIDTH_PT = 612.0
 _LETTER_HEIGHT_PT = 792.0
 
@@ -438,6 +446,7 @@ def _parse_pdf(
                     tables=tables_by_page[idx],
                     tokens_sha256=compute_tokens_sha256(tokens),
                     image_path=image_path,
+                    bbox_precision="token",
                 )
             )
         return parsed_pages
@@ -448,76 +457,47 @@ def _parse_pdf(
 def _extract_html_tokens_and_lines(
     soup: BeautifulSoup,
     page_num: int,
-) -> tuple[list[PageToken], list[tuple[list[str], float]], str, list[int]]:
-    raw_text = soup.get_text("\n")
-    lines: list[list[str]] = []
-    for raw_line in raw_text.splitlines():
-        words = raw_line.split()
-        if words:
-            lines.append(words)
-    return _html_lines_to_tokens(lines, page_num)
+) -> tuple[list[PageToken], HtmlPageLayout, str, list[int]]:
+    return _html_lines_to_tokens(lines_of_element(soup), page_num)
 
 
 def _html_lines_to_tokens(
     lines: list[list[str]],
     page_num: int,
-) -> tuple[list[PageToken], list[tuple[list[str], float]], str, list[int]]:
+) -> tuple[list[PageToken], HtmlPageLayout, str, list[int]]:
     """Turn lines of words into tokens; also return, per word, the token count before it."""
+    layout = layout_html_lines(lines)
     tokens: list[PageToken] = []
     word_to_token: list[int] = []
-    positioned_lines: list[tuple[list[str], float]] = []
-    usable = 1.0 - 2.0 * _HTML_MARGIN
-    n_lines = max(1, len(lines))
-    row_slot = usable / float(n_lines)
-    row_pad = row_slot * 0.1
-
-    for line_idx, words in enumerate(lines):
-        y0 = _HTML_MARGIN + line_idx * row_slot + row_pad * 0.5
-        y1 = _HTML_MARGIN + (line_idx + 1) * row_slot - row_pad * 0.5
-        if y1 - y0 < 1e-5:
-            y1 = min(1.0, y0 + 1e-5)
-            if y1 - y0 < 1e-5:
-                y0 = max(0.0, y1 - 1e-5)
-
-        positioned_lines.append((words, y0))
-        total_weight = sum(len(w) + 1 for w in words)
-        cursor_x = _HTML_MARGIN
-        for word in words:
-            share = (len(word) + 1) / float(total_weight)
-            slot_w = usable * share
-            word_pad = slot_w * 0.08
-            x0 = cursor_x + word_pad * 0.5
-            x1 = cursor_x + slot_w - word_pad * 0.5
-            cursor_x += slot_w
-
-            word_to_token.append(len(tokens))
-            bbox = clamp_bbox(x0, y0, x1, y1)
-            if bbox is None:
-                continue
-            token_id = make_token_id(page_num, len(tokens))
-            tokens.append(PageToken(token_id=token_id, text=word, bbox_norm=bbox))
+    for placed in layout.words:
+        word_to_token.append(len(tokens))
+        bbox = clamp_bbox(
+            placed.x0 / PAGE_W_PX,
+            placed.y0 / PAGE_H_PX,
+            placed.x1 / PAGE_W_PX,
+            placed.y1 / PAGE_H_PX,
+        )
+        if bbox is None:
+            continue
+        token_id = make_token_id(page_num, len(tokens))
+        tokens.append(PageToken(token_id=token_id, text=placed.text, bbox_norm=bbox))
 
     word_to_token.append(len(tokens))
     page_text = "\n".join(" ".join(line) for line in lines)
-    return tokens, positioned_lines, page_text, word_to_token
+    return tokens, layout, page_text, word_to_token
 
 
 def _render_html_png(
-    positioned_lines: list[tuple[list[str], float]],
+    layout: HtmlPageLayout,
     render_png_dir: Path,
     doc_id: str,
     page_num: int,
 ) -> str:
-    img_w = round(_LETTER_WIDTH_PT * 150.0 / 72.0)
-    img_h = round(_LETTER_HEIGHT_PT * 150.0 / 72.0)
-    canvas = Image.new("RGB", (img_w, img_h), "white")
+    canvas = Image.new("RGB", (PAGE_W_PX, PAGE_H_PX), "white")
     draw = ImageDraw.Draw(canvas)
-    x_px = int(_HTML_MARGIN * img_w)
-    for words, line_y0 in positioned_lines:
-        y_px = int(line_y0 * img_h)
-        if y_px >= img_h - 14:
-            continue
-        draw.text((x_px, y_px), " ".join(words)[:140], fill="black")
+    font = layout_font(layout.font_px)
+    for placed in layout.words:
+        draw.text((placed.x0, placed.y0), placed.text, fill="black", font=font, anchor="la")
     return _save_png_atomic(canvas, render_png_dir, doc_id, page_num)
 
 
@@ -542,6 +522,7 @@ def _build_html_page(
         tokens_sha256=compute_tokens_sha256(tokens),
         image_path=image_path,
         table_layouts=table_layouts,
+        bbox_precision="token",
     )
 
 
@@ -577,7 +558,12 @@ def _parse_html(
     html_page_max_chars: int,
 ) -> list[ParsedPage]:
     raw_html = file_path.read_text(encoding="utf-8", errors="replace")
-    soup = BeautifulSoup(raw_html, "lxml")
+    with warnings.catch_warnings():
+        # Inline XBRL documents start with an XML declaration but are XHTML; the HTML parser is
+        # the right one (it keeps tag names the layout code relies on), so only this warning
+        # is silenced and only around parsing.
+        warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(raw_html, "lxml")
 
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
@@ -586,23 +572,19 @@ def _parse_html(
     if sub_pages is None:
         page_num = 1
         tables, word_layouts = tables_with_layouts(soup)
-        tokens, positioned_lines, page_text, word_to_token = _extract_html_tokens_and_lines(
-            soup, page_num
-        )
+        tokens, layout, page_text, word_to_token = _extract_html_tokens_and_lines(soup, page_num)
         image_path: str | None = None
         if render_png_dir is not None:
-            image_path = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
+            image_path = _render_html_png(layout, render_png_dir, doc_id, page_num)
         layouts = _token_layouts(word_layouts, word_to_token)
         return [_build_html_page(page_num, tokens, page_text, tables, image_path, layouts)]
 
     pages: list[ParsedPage] = []
     for page_num, sub in enumerate(sub_pages, start=1):
-        tokens, positioned_lines, page_text, word_to_token = _html_lines_to_tokens(
-            sub.lines, page_num
-        )
+        tokens, layout, page_text, word_to_token = _html_lines_to_tokens(sub.lines, page_num)
         sub_image: str | None = None
         if render_png_dir is not None:
-            sub_image = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
+            sub_image = _render_html_png(layout, render_png_dir, doc_id, page_num)
         pages.append(
             _build_html_page(
                 page_num,

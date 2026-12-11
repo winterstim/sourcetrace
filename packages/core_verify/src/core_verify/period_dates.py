@@ -57,6 +57,17 @@ _COVER_RE = re.compile(
     rf"(?P<date>{_MONTH}\s*\d{{1,2}}\s*,?\s*{_YEAR})",
     re.IGNORECASE,
 )
+_COVER_STRICT_RE = re.compile(
+    r"\bfor\s+the\s+(?P<kind>quarterly\s+period|fiscal\s+year|transition\s+period)\s+ended"
+    rf"\s*:?\s*(?P<date>{_MONTH}\s*\d{{1,2}}\s*,?\s*{_YEAR})",
+    re.IGNORECASE,
+)
+_COVER_FORM_WINDOW = 1200
+_COVER_STRICT_PAGES = 2
+_PROSE_FORM_RE = re.compile(
+    r"\b(?:on|in|see|with|our|the|this)\s+form\s+10-?[qk]\w*(?:/a)?\s*,?\s*$", re.IGNORECASE
+)
+_FORM_TITLE_CASED_RE = re.compile(r"\bFORM\s+10-?\s*([QK])\b")
 _FORM_TITLE_RE = re.compile(r"\bFORM\s+(10-[QK]\w*|[0-9]{1,2}-?[A-Z]\w*)")
 _COVER_PAGES = 15
 _UNIT_NOTE_RE = re.compile(r"\b(?:in|\$\s*in)\s+(?:millions|thousands|billions)\b", re.I)
@@ -232,6 +243,54 @@ def _to_date(parsed: PartialDate | None) -> date | None:
         return None
 
 
+def _cover_form(text: str, start: int, kind: str) -> str | None:
+    forms = _FORM_RE.findall(text[max(0, start - _COVER_FORM_WINDOW) : start])
+    if forms:
+        return normalize_form("10-" + forms[-1])
+    if kind.startswith("quarter"):
+        return "Q"
+    if kind.startswith("fiscal"):
+        return "K"
+    return None
+
+
+def _read_cover(parsed_doc: ParsedDocument) -> tuple[date | None, str | None, bool]:
+    """Period end and form from the cover page, and whether the cover agrees with itself.
+
+    The cover sentence ("For the quarterly period ended ..." or "For the fiscal year ended
+    ...") under a "FORM 10-Q/10-K" title is preferred; hidden XBRL header text and an earlier
+    sentence that merely mentions a period (a risk factor, a prior-year note) never match it.
+    Only the first pages count, and the title must be capitalised as on a cover ("FORM 10-Q"),
+    so prose such as "our Annual Report on Form 10-K for the fiscal year ended ..." never
+    matches. Two cover sentences naming different dates make the period unusable. Only when no such
+    sentence exists is the first looser "period ended" phrase used.
+    """
+    strict: list[tuple[date | None, str | None]] = []
+    for page in parsed_doc.pages[:_COVER_STRICT_PAGES]:
+        text = " ".join(page.text.split())
+        for match in _COVER_STRICT_RE.finditer(text):
+            before = text[max(0, match.start() - _COVER_FORM_WINDOW) : match.start()]
+            titles = _FORM_TITLE_CASED_RE.findall(before)
+            if not titles or _PROSE_FORM_RE.search(before[-60:]):
+                continue
+            end = _to_date(next(iter(parse_dates(match.group("date"))), None))
+            strict.append((end, normalize_form("10-" + titles[-1])))
+    if strict:
+        ends = {end for end, _form in strict}
+        forms = {form for _end, form in strict}
+        if len(ends) > 1 or len(forms) > 1:
+            return None, None, False
+        return strict[0][0], strict[0][1], True
+    for page in parsed_doc.pages[:_COVER_PAGES]:
+        text = " ".join(page.text.split())
+        loose = _COVER_RE.search(text)
+        if loose is None:
+            continue
+        end = _to_date(next(iter(parse_dates(loose.group("date"))), None))
+        return end, _cover_form(text, loose.start(), loose.group("kind").lower()), True
+    return None, None, True
+
+
 def document_period(
     parsed_doc: ParsedDocument,
     *,
@@ -243,24 +302,7 @@ def document_period(
     Metadata and the cover line must agree where both exist; a disagreement leaves the period
     unusable so that every period-sensitive citation fails closed.
     """
-    cover_end: date | None = None
-    cover_form: str | None = None
-    for page in parsed_doc.pages[:_COVER_PAGES]:
-        text = " ".join(page.text.split())
-        match = _COVER_RE.search(text)
-        if match is None:
-            continue
-        cover_end = _to_date(next(iter(parse_dates(match.group("date"))), None))
-        kind = match.group("kind").lower()
-        before = text[max(0, match.start() - 600) : match.start()]
-        forms = _FORM_RE.findall(before)
-        if forms:
-            cover_form = normalize_form("10-" + forms[-1])
-        elif kind.startswith("quarter"):
-            cover_form = "Q"
-        elif kind.startswith("fiscal"):
-            cover_form = "K"
-        break
+    cover_end, cover_form, cover_consistent = _read_cover(parsed_doc)
     if cover_form is None:
         # A title such as "FORM 10-Q" also marks a periodic report whose period line is lost.
         for page in parsed_doc.pages[:_COVER_PAGES]:
@@ -269,7 +311,7 @@ def document_period(
                 cover_form = normalize_form(title.group(1))
                 break
     meta_form = normalize_form(form_type)
-    consistent = True
+    consistent = cover_consistent
     if period_end is not None and cover_end is not None and period_end != cover_end:
         consistent = False
     if meta_form is not None and cover_form is not None and meta_form != cover_form:

@@ -744,6 +744,9 @@ def verify_extraction(
             locale_hint=locale_hint,
         )
         if isinstance(outcome, VerifiedField):
+            page = pages_by_num.get(outcome.page_num)
+            if page is not None and outcome.provenance == "document":
+                outcome = outcome.model_copy(update={"bbox_precision": page.bbox_precision})
             verified.append(outcome)
         else:
             rejected.append(outcome)
@@ -758,6 +761,7 @@ def verify_extraction_with_scale_guard(
     *,
     scale_field_paths: Collection[str] = (),
     period_field_paths: Collection[str] = (),
+    total_field_paths: Collection[str] = (),
     document_period_end: date | None = None,
     document_form_type: str | None = None,
 ) -> VerificationReport:
@@ -773,6 +777,9 @@ def verify_extraction_with_scale_guard(
     The period must also be the one the document reports on: its end is read from the cover
     page (or ``document_period_end`` when the caller has a trusted record of it) and the form
     (``document_form_type``, for example "10-Q") fixes the length of the period.
+
+    ``total_field_paths`` lists fields that must be a consolidated total (total revenue,
+    operating income): a cell inside a named segment block of a table is rejected for them.
     """
     safe, scale_rejected = apply_scale_guard(parsed_doc, candidates, scale_field_paths)
     period = (
@@ -781,7 +788,7 @@ def verify_extraction_with_scale_guard(
         else None
     )
     safe, period_rejected = apply_period_guard(
-        parsed_doc, safe, period_field_paths, doc_period=period
+        parsed_doc, safe, period_field_paths, doc_period=period, total_field_paths=total_field_paths
     )
     report = verify_extraction(parsed_doc, safe, locale_hint)
     return VerificationReport(
