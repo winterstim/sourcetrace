@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 BBoxNorm = tuple[float, float, float, float]
 ValueType = Literal["number", "currency", "date", "string"]
+Provenance = Literal["document", "metadata"]
 RotationDeg = Literal[0, 90, 180, 270]
 
 VALID_VALUE_TYPES: frozenset[str] = frozenset(get_args(ValueType))
@@ -168,11 +169,28 @@ class VerifiedField(BaseModel):
     source_quote: str
     match_method: Literal["exact", "normalized", "ocr_fuzzy"]
     match_score: float
+    provenance: Provenance = "document"
+    provenance_detail: str | None = None
 
     @field_validator("bbox_norm")
     @classmethod
     def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
         return _validate_bbox_norm(value)
+
+    @model_validator(mode="after")
+    def _check_provenance(self) -> Self:
+        """A metadata value names its source and points at no document tokens.
+
+        ``page_num`` and ``bbox_norm`` of such a value are placeholders, never a location.
+        """
+        if self.provenance == "metadata":
+            if not self.provenance_detail or not self.provenance_detail.strip():
+                raise ValueError("metadata provenance requires provenance_detail")
+            if self.token_ids:
+                raise ValueError("metadata provenance cannot cite document tokens")
+            if self.value_type in ("number", "currency"):
+                raise ValueError("numeric values cannot come from metadata")
+        return self
 
 
 class RejectedField(BaseModel):

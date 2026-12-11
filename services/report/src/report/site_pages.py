@@ -3,7 +3,7 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
-from report.labels import reason_label, source_label, value_caption
+from report.labels import METADATA_SOURCE_LABEL, reason_label, source_label, value_caption
 from report.models import SiteBenchmarkRow, SiteCitation, SiteDocument, SiteValue
 from report.site_data import SiteData
 
@@ -147,6 +147,13 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         headline.append(
             {"value": _percent(metrics.bbox_coverage), "label": "values with a highlighted source"}
         )
+    if metrics.metadata_values > 0:
+        headline.append(
+            {
+                "value": str(metrics.metadata_values),
+                "label": "values taken from SEC EDGAR metadata instead of a page highlight",
+            }
+        )
     headline.append(
         {
             "value": f"{metrics.reconciliation_conserved} of {metrics.reconciliation_batches}",
@@ -208,7 +215,14 @@ def render_site(site: SiteData, site_dir: Path) -> None:
                 "field_path": value.field_path,
                 "value": value.value_raw,
                 "currency": value.currency or "",
-                "page": "" if value.page_num is None else str(value.page_num),
+                "page": (
+                    METADATA_SOURCE_LABEL
+                    if value.provenance == "metadata"
+                    else ""
+                    if value.page_num is None
+                    else str(value.page_num)
+                ),
+                "source_detail": value.provenance_detail or "",
                 "linked": value.value_id in citations_by_value,
             }
             for value in values_by_doc.get(document.doc_id, [])

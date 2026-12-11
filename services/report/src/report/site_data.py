@@ -42,7 +42,7 @@ class SiteData:
 def compute_metrics(data: ReportData) -> SiteMetrics:
     """Headline numbers shared by the site, the build metrics and the gates."""
     cited = sum(1 for fact in data.facts if is_cited(fact))
-    total = len(data.facts)
+    total = sum(1 for fact in data.facts if not fact.from_metadata)
     checked = [row for row in data.recon if row.status == "completed"]
     conserved = sum(
         1
@@ -53,6 +53,7 @@ def compute_metrics(data: ReportData) -> SiteMetrics:
         verified_values=len({fact.extraction_id for fact in data.facts}),
         documents=len({fact.doc_id for fact in data.facts}),
         citations=cited,
+        metadata_values=sum(1 for fact in data.facts if fact.from_metadata),
         bbox_coverage=1.0 if total == 0 else round(cited / total, 6),
         reconciliation_batches=len(checked),
         reconciliation_conserved=conserved,
@@ -131,6 +132,8 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
                 currency=fact.currency,
                 page_num=fact.page_num,
                 citation_id=fact.citation_id,
+                provenance=fact.provenance,
+                provenance_detail=fact.provenance_detail,
             )
         )
         if not is_cited(fact):

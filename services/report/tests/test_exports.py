@@ -237,3 +237,50 @@ def test_verified_values_count_distinct_extractions(
     assert compute_metrics(load_report_data(conn)).verified_values == 2
     summary = next(s for s in sheets if s.name == "Executive_Summary")
     assert summary.rows[0][1].text == "=SUM(Verified_Facts!I2:I4)"
+
+
+def test_verified_facts_sheet_says_where_each_value_comes_from() -> None:
+    from datetime import UTC, datetime
+
+    from report.models import Fact, ReportData
+    from report.tables import build_sheets
+
+    def fact(extraction_id: str, **overrides: object) -> Fact:
+        base: dict[str, object] = {
+            "extraction_id": extraction_id,
+            "doc_id": "d" * 64,
+            "doc_type": "sec_filing",
+            "field_path": extraction_id,
+            "value_raw": "v",
+            "value_normalized": "v",
+            "currency": None,
+            "citation_id": "c",
+            "page_num": 1,
+            "bbox_norm": (0.1, 0.1, 0.2, 0.2),
+            "match_method": "exact",
+            "match_score": 1.0,
+            "image_path": None,
+            "verified_at": datetime(2026, 1, 1, tzinfo=UTC),
+        }
+        base.update(overrides)
+        return Fact(**base)  # type: ignore[arg-type]
+
+    data = ReportData(
+        facts=[
+            fact("a"),
+            fact(
+                "b",
+                citation_id=None,
+                page_num=None,
+                bbox_norm=None,
+                match_method=None,
+                provenance="metadata",
+                provenance_detail="SEC EDGAR metadata",
+            ),
+        ]
+    )
+    sheet = next(
+        s for s in build_sheets(data, "https://example.test/") if s.name == "Verified_Facts"
+    )
+    assert sheet.headers[-1] == "source"
+    assert [row[-1] for row in sheet.rows] == ["document", "SEC EDGAR metadata"]

@@ -117,3 +117,26 @@ def test_duplicate_field_paths_get_unique_anchors() -> None:
         )
 
     assert anchor_ids([fact("a b"), fact("a b"), fact("c")]) == ["f-a_b", "f-a_b~2", "f-c"]
+
+
+def test_metadata_value_is_labelled_honestly_and_not_counted_as_highlighted(
+    report_settings: ReportSettings, seed: Seeder
+) -> None:
+    doc = seed.document("sec")
+    seed.value(doc, "total_revenue", "482.5")
+    seed.metadata_value(doc, "cik", "0000900001")
+    build_report(report_settings, target="html")
+    site = report_settings.dist_dir / "site"
+    values = {v["field_path"]: v for v in _json(site / "data" / "values.json")}
+    assert values["cik"]["provenance"] == "metadata" and values["cik"]["page_num"] is None
+    assert values["total_revenue"]["provenance"] == "document"
+    metrics = json.loads((site / "data" / "metrics.json").read_text())
+    assert metrics["verified_values"] == 2 and metrics["citations"] == 1
+    assert metrics["metadata_values"] == 1 and metrics["bbox_coverage"] == 1.0
+    assert len(_json(site / "data" / "citations.json")) == 1
+    page = (site / "docs" / f"{doc}.html").read_text()
+    assert "from SEC EDGAR metadata" in page
+    assert 'title="SEC EDGAR metadata (accession 0000900001-26-000010, form 10-K)"' in page
+    assert 'href="#f-cik"' not in page
+    index = (site / "index.html").read_text()
+    assert "values taken from SEC EDGAR metadata" in index

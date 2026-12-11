@@ -24,6 +24,13 @@ class Fact:
     match_score: float | None
     image_path: str | None
     verified_at: datetime
+    provenance: str = "document"
+    provenance_detail: str | None = None
+
+    @property
+    def from_metadata(self) -> bool:
+        """True for a value taken from trusted registry metadata, which has no page to cite."""
+        return self.provenance == "metadata"
 
 
 @dataclass(slots=True, frozen=True)
@@ -136,6 +143,8 @@ class SiteValue(BaseModel):
     currency: str | None
     page_num: int | None
     citation_id: str | None
+    provenance: str = "document"
+    provenance_detail: str | None = None
 
 
 class SiteRect(BaseModel):
@@ -184,6 +193,7 @@ class SiteMetrics(BaseModel):
     verified_values: int
     documents: int
     citations: int
+    metadata_values: int = 0
     bbox_coverage: float
     reconciliation_batches: int
     reconciliation_conserved: int

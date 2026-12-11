@@ -433,15 +433,33 @@ def _verify_numeric_candidate(
     cited_raw = " ".join(t.text for t in cited_tokens)
     value_raw = str(candidate.value)
     token_dec = _extract_token_decimal(cited_tokens, locale_hint=locale_hint)
-    if token_dec is None or token_dec != cand_dec:
+    # A model may return the value already multiplied by the table scale. That is accepted
+    # only as the printed cell times the candidate's own, verified scale_factor, and is then
+    # stored exactly like an unscaled answer (the printed cell plus scale_factor).
+    prescaled = (
+        token_dec is not None
+        and candidate.scale_factor > 1
+        and token_dec != cand_dec
+        and cand_dec == token_dec * Decimal(candidate.scale_factor)
+    )
+    if token_dec is None or (token_dec != cand_dec and not prescaled):
         return _reject(
             candidate,
             ReasonCode.VALUE_MISMATCH,
             f"Numeric value {cand_dec} does not match cited tokens {cited_raw!r}",
         )
 
+    cell_dec = cand_dec
+    if prescaled:
+        assert token_dec is not None
+        scale_rejection = _verify_scale_citation(candidate, pages_by_num, tokens_by_page)
+        if scale_rejection is not None:
+            return scale_rejection
+        cell_dec = token_dec
+        value_raw = str(cell_dec)
+
     quote_dec = parse_decimal_value(citation.source_quote, locale_hint=locale_hint)
-    if quote_dec is not None and quote_dec != cand_dec:
+    if quote_dec is not None and quote_dec != cell_dec:
         return _reject(
             candidate,
             ReasonCode.VALUE_MISMATCH,
@@ -457,11 +475,12 @@ def _verify_numeric_candidate(
             f"Currency {norm_currency} conflicts with cited tokens or source_quote",
         )
 
-    scale_rejection = _verify_scale_citation(candidate, pages_by_num, tokens_by_page)
-    if scale_rejection is not None:
-        return scale_rejection
+    if not prescaled:
+        scale_rejection = _verify_scale_citation(candidate, pages_by_num, tokens_by_page)
+        if scale_rejection is not None:
+            return scale_rejection
 
-    scaled_val = cand_dec * Decimal(candidate.scale_factor)
+    scaled_val = cell_dec * Decimal(candidate.scale_factor)
     minor_units = to_minor_units(scaled_val)
     assert minor_units is not None
     match_method: Literal["exact", "normalized"] = (
@@ -474,7 +493,7 @@ def _verify_numeric_candidate(
             amount_minor_units=minor_units,
             currency=norm_currency,
             scale_factor=candidate.scale_factor,
-            raw_numeric=str(cand_dec),
+            raw_numeric=str(cell_dec),
         ),
         currency=norm_currency,
         scale_factor=candidate.scale_factor,

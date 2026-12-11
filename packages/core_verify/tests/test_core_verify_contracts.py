@@ -85,6 +85,8 @@ def test_contract_model_schemas_match_spec() -> None:
         "source_quote",
         "match_method",
         "match_score",
+        "provenance",
+        "provenance_detail",
     }
     assert set(RejectedField.model_fields.keys()) == {
         "field_path",
@@ -249,3 +251,47 @@ def test_contract_core_verify_is_domain_db_and_llm_free() -> None:
         content = source.lower()
         for term in forbidden_terms:
             assert term not in content, f"Forbidden term {term!r} found in {py_file.name}"
+
+
+def _metadata_field(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "field_path": "cik",
+        "value_raw": "0000320193",
+        "value_normalized": "0000320193",
+        "value_type": "string",
+        "page_num": 1,
+        "token_ids": [],
+        "bbox_norm": (0.0, 0.0, 1.0, 1.0),
+        "source_quote": "SEC EDGAR metadata",
+        "match_method": "exact",
+        "match_score": 100.0,
+        "provenance": "metadata",
+        "provenance_detail": "SEC EDGAR metadata (form 10-Q)",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_metadata_provenance_needs_a_named_source_and_no_tokens() -> None:
+    from core_verify import VerifiedField
+
+    field = VerifiedField.model_validate(_metadata_field())
+    assert field.provenance == "metadata"
+    for bad in (
+        {"provenance_detail": None},
+        {"provenance_detail": "  "},
+        {"token_ids": ["p1_t0000"]},
+        {"value_type": "currency"},
+        {"value_type": "number"},
+    ):
+        with pytest.raises(ValueError):
+            VerifiedField.model_validate(_metadata_field(**bad))
+
+
+def test_document_provenance_is_the_default() -> None:
+    from core_verify import VerifiedField
+
+    field = VerifiedField.model_validate(
+        _metadata_field(provenance="document", provenance_detail=None, token_ids=["p1_t0000"])
+    )
+    assert field.provenance == "document"

@@ -13,10 +13,13 @@ from report.models import (
 )
 
 _FACTS_SQL = """
-    SELECT extraction_id, doc_id, doc_type, field_path, value_raw, value_normalized, currency,
-           citation_id, page_num, bbox_norm, match_method, match_score, image_path, verified_at
-    FROM report.v_verified_facts
-    ORDER BY doc_id, field_path, page_num NULLS LAST, extraction_id, citation_id NULLS LAST
+    SELECT f.extraction_id, f.doc_id, f.doc_type, f.field_path, f.value_raw, f.value_normalized,
+           f.currency, f.citation_id, f.page_num, f.bbox_norm, f.match_method, f.match_score,
+           f.image_path, f.verified_at, ve.provenance, ve.provenance_detail
+    FROM report.v_verified_facts AS f
+    JOIN extract.verified_extractions AS ve ON ve.extraction_id = f.extraction_id
+    ORDER BY f.doc_id, f.field_path, f.page_num NULLS LAST, f.extraction_id,
+             f.citation_id NULLS LAST
 """
 
 _REVIEW_SQL = """
@@ -71,6 +74,8 @@ def _fact_from_row(row: tuple[Any, ...]) -> Fact:
         match_score=None if row[11] is None else round(float(row[11]), 4),
         image_path=None if row[12] is None else str(row[12]),
         verified_at=row[13],
+        provenance=str(row[14]),
+        provenance_detail=None if row[15] is None else str(row[15]),
     )
 
 

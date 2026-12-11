@@ -107,6 +107,10 @@ class ManifestDocument(BaseModel):
     locale_hint: str = "en_US"
     ground_truth_path: str | None = None
     source_uri: str | None = None
+    cik: str | None = None
+    accession_number: str | None = None
+    form_type: str | None = None
+    filing_date: date | None = None
 
     @field_validator("doc_id")
     @classmethod

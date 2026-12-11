@@ -31,6 +31,13 @@ class FieldSpec:
     example: str | None = None
     keywords: tuple[str, ...] = ()
     latest_period_only: bool = False
+    metadata_key: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.metadata_key is not None and self.value_type not in ("string", "date"):
+            raise ValueError(
+                f"Field {self.field_path!r}: only string and date fields can come from metadata"
+            )
 
 
 CandidateConverter = Callable[

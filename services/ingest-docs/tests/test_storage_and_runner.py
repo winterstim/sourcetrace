@@ -653,6 +653,48 @@ def test_integration_edgar_partial_unique_index_deduplicates_across_runs(
         assert r2_outcome == ("deduplicated",)
 
 
+@respx.mock
+def test_edgar_manifest_carries_the_filing_record_on_first_run_and_dedup(
+    clean_ingest_env: IngestDocsSettings,
+) -> None:
+    sub_url = "https://data.sec.gov/submissions/CIK0000320193.json"
+    doc_url = "https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/filing.htm"
+    respx.get(sub_url).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "filings": {
+                    "recent": {
+                        "accessionNumber": ["0000320193-26-000001"],
+                        "form": ["10-Q"],
+                        "filingDate": ["2026-02-01"],
+                        "primaryDocument": ["filing.htm"],
+                    }
+                }
+            },
+        )
+    )
+    respx.get(doc_url).mock(
+        return_value=httpx.Response(
+            200, content=b"<html><body>Filing</body></html>", headers={"Content-Type": "text/html"}
+        )
+    )
+    first = run_ingest("edgar", ciks=("320193",), settings=clean_ingest_env)
+    second = run_ingest("edgar", ciks=("320193",), settings=clean_ingest_env)
+    assert second.docs_skipped_duplicate == 1
+    for result in (first, second):
+        (doc,) = result.manifest.documents
+        assert doc.cik == "0000320193"
+        assert doc.accession_number == "0000320193-26-000001"
+        assert doc.form_type == "10-Q"
+        assert str(doc.filing_date) == "2026-02-01"
+    written = json.loads(
+        (clean_ingest_env.ingest_root() / "manifests" / "latest.manifest.json").read_text()
+    )
+    assert written["documents"][0]["cik"] == "0000320193"
+    assert written["documents"][0]["filing_date"] == "2026-02-01"
+
+
 def test_integration_unhandled_exception_finalizes_ingest_runs_failed(
     clean_ingest_env: IngestDocsSettings,
     monkeypatch: pytest.MonkeyPatch,

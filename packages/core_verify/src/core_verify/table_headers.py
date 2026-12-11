@@ -4,9 +4,21 @@ import re
 
 YEAR_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _YEAR_CELL_RE = re.compile(r"^(?:fy\s*)?(?:19|20)\d{2}[a-z*)]*$", re.IGNORECASE)
+_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 _DATE_CELL_RE = re.compile(
-    r"^(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}"
-    r"(?:,\s*(?:19|20)\d{2})?|\d{1,2}/\d{1,2}/(?:19|20)?\d{2})$",
+    rf"^(?:{_MONTH}\s+\d{{1,2}}(?:\s*,\s*(?:19|20)\d{{2}})?\s*,?"
+    r"|\d{1,2}/\d{1,2}/(?:19|20)?\d{2})$",
+    re.IGNORECASE,
+)
+# Digit groups that may appear in a header cell: years, "June 30", quarters, "52 weeks",
+# fiscal-year shorthand and footnote markers such as "(1)".
+_PERIOD_NUMBER_RE = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}(?!\d)"
+    rf"|\b{_MONTH}\s+\d{{1,2}}(?!\d)"
+    r"|(?<!\d)\d{1,2}/\d{1,2}/(?:19|20)?\d{2}(?!\d)"
+    r"|\bq[1-4]\b|\bfy\s*\d{2}\b"
+    r"|\b\d{1,2}\s*(?:weeks?|months?|days?)\b"
+    r"|\(\d{1,2}\)",
     re.IGNORECASE,
 )
 _PERIOD_LABEL_RE = re.compile(
@@ -22,7 +34,7 @@ def is_header_cell(cell: str) -> bool:
         return True
     if _YEAR_CELL_RE.match(text) or _DATE_CELL_RE.match(text) or _PERIOD_LABEL_RE.search(text):
         return True
-    return not any(ch.isdigit() for ch in text)
+    return not any(ch.isdigit() for ch in _PERIOD_NUMBER_RE.sub(" ", text))
 
 
 def is_header_row(row: list[str]) -> bool:

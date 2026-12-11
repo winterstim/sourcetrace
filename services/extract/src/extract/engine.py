@@ -34,6 +34,7 @@ from extract.config import ExtractSettings
 from extract.doc_types import DocTypeSpec, default_output_to_candidates, get_doc_type
 from extract.doc_types.base import FieldSpec
 from extract.errors import DocumentIntegrityError, ExtractionBudgetError
+from extract.metadata import metadata_fields
 from extract.models import (
     DocumentExtractionOutcome,
     DocumentInput,
@@ -866,7 +867,14 @@ def extract_document(
     page_records = _build_page_records(parsed_doc, settings.data_dir)
     ocr_pages = sum(1 for page in parsed_doc.pages if page.ocr_used)
 
-    if _should_chunk(parsed_doc, doc_type_spec, settings):
+    # Fields the stored filing record already answers are not asked from the model.
+    from_metadata, model_fields = metadata_fields(doc_type_spec, doc.metadata)
+    if from_metadata:
+        doc_type_spec = replace(doc_type_spec, fields=model_fields)
+
+    if from_metadata and not model_fields:
+        result = _ExtractionResult(verified_fields=[], rejected_fields=[], doc_status="completed")
+    elif _should_chunk(parsed_doc, doc_type_spec, settings):
         result = _extract_in_chunks(
             doc,
             run_id=run_id,
@@ -885,6 +893,14 @@ def extract_document(
             parsed_doc=parsed_doc,
             resolved_provider=resolved_provider,
             resolved_model=resolved_model,
+        )
+    if from_metadata:
+        known = {f.field_path for f in from_metadata}
+        result = replace(
+            result,
+            verified_fields=[*from_metadata, *result.verified_fields],
+            rejected_fields=[r for r in result.rejected_fields if r.field_path not in known],
+            doc_status="partial" if result.doc_status == "failed" else result.doc_status,
         )
     verified_fields = result.verified_fields
     rejected_fields = result.rejected_fields

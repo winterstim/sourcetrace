@@ -89,6 +89,16 @@ def check_data(data: ReportData, *, min_verified_values: int = 1) -> list[GateFa
             )
         )
     for fact in data.facts:
+        if fact.from_metadata:
+            # Registry metadata has no page to highlight; it must name its source instead.
+            if fact.citation_id is not None or not (fact.provenance_detail or "").strip():
+                failures.append(
+                    GateFailure(
+                        "unverified_value",
+                        f"{fact.doc_id[:12]} {fact.field_path} has inconsistent provenance",
+                    )
+                )
+            continue
         if fact.citation_id is None or fact.match_method is None:
             failures.append(
                 GateFailure(

@@ -2,7 +2,7 @@ import hashlib
 import json
 import os
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -446,6 +446,10 @@ def build_manifest_document(
     page_count: int,
     locale_hint: str,
     source_uri: str | None,
+    cik: str | None = None,
+    accession_number: str | None = None,
+    form_type: str | None = None,
+    filing_date: date | None = None,
 ) -> ManifestDocument:
     """Build a ManifestDocument entry from authoritative document metadata."""
     return ManifestDocument(
@@ -458,4 +462,8 @@ def build_manifest_document(
         locale_hint=locale_hint,
         ground_truth_path=rel_truth_path,
         source_uri=source_uri,
+        cik=cik,
+        accession_number=accession_number,
+        form_type=form_type,
+        filing_date=filing_date,
     )

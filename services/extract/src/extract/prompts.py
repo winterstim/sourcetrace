@@ -40,6 +40,10 @@ def _format_system_prompt(doc_type: DocTypeSpec) -> str:
         "- For each extracted field, return `citation: {page_num, token_ids, source_quote}` "
         "listing the exact `token_ids` from the page where the value appears.\n"
         "- Set `source_quote` to the exact cited span from those tokens.\n"
+        "- For numbers, return `value` exactly as printed in the cited cell (digits and "
+        "separators as shown, never multiplied or rescaled). When the table declares a scale "
+        "such as thousands or millions, put the multiplier in `scale_factor` and cite the scale "
+        "declaration in `scale_citation`.\n"
         "- Never invent token IDs or ungrounded values. If a field cannot be verified from the "
         'document, set `status="refused"`, explain why in `refusal_reason`, and leave '
         "`citation=null`.\n\n"

@@ -397,3 +397,30 @@ def test_phone_formats_with_a_clear_signal_are_blocked(text: str, tmp_path: Path
     assert [f.detail.split(": ")[1] for f in scan_site(tmp_path, ScanPolicy())] == [
         "matches phone_number"
     ]
+
+
+def test_metadata_value_needs_no_citation_but_must_name_its_source() -> None:
+    metadata = {
+        "citation_id": None,
+        "page_num": None,
+        "bbox_norm": None,
+        "match_method": None,
+        "match_score": None,
+        "provenance": "metadata",
+        "provenance_detail": "SEC EDGAR metadata (form 10-K)",
+    }
+    assert check_data(ReportData(facts=[_fact(), _fact(extraction_id="m", **metadata)])) == []
+    for broken in ({"provenance_detail": None}, {"provenance_detail": " "}, {"citation_id": "c"}):
+        failures = check_data(
+            ReportData(facts=[_fact(), _fact(extraction_id="m", **{**metadata, **broken})])
+        )
+        assert [f.gate for f in failures] == ["unverified_value"]
+
+
+def test_a_document_value_without_citation_still_fails_even_next_to_metadata() -> None:
+    failures = check_data(
+        ReportData(
+            facts=[_fact(citation_id=None, match_method=None, page_num=None, bbox_norm=None)]
+        )
+    )
+    assert [f.gate for f in failures] == ["unverified_value"]

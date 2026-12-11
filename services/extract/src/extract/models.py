@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
@@ -68,6 +68,20 @@ class ExtractionOutput(BaseModel):
     fields: list[ExtractedFieldOutput]
 
 
+class DocumentMetadata(BaseModel):
+    """Trusted filing record stored at ingest (SEC EDGAR), never read from document text."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    cik: str | None = None
+    accession_number: str | None = None
+    form_type: str | None = None
+    filing_date: date | None = None
+
+    def is_empty(self) -> bool:
+        return not any((self.cik, self.accession_number, self.form_type, self.filing_date))
+
+
 class ManifestEntry(BaseModel):
     """Domain-free manifest document entry accepted by extract."""
 
@@ -79,11 +93,24 @@ class ManifestEntry(BaseModel):
     file_path: str = Field(min_length=1)
     locale_hint: str | None = "en_US"
     ground_truth_path: str | None = None
+    cik: str | None = None
+    accession_number: str | None = None
+    form_type: str | None = None
+    filing_date: date | None = None
 
     @field_validator("doc_id")
     @classmethod
     def _check_doc_id(cls, value: str) -> str:
         return validate_doc_id(value)
+
+    def metadata(self) -> DocumentMetadata | None:
+        found = DocumentMetadata(
+            cik=self.cik,
+            accession_number=self.accession_number,
+            form_type=self.form_type,
+            filing_date=self.filing_date,
+        )
+        return None if found.is_empty() else found
 
 
 class DocumentManifest(BaseModel):
@@ -104,6 +131,7 @@ class DocumentInput(BaseModel):
     file_path: Path
     locale_hint: str | None = "en_US"
     ground_truth_path: Path | None = None
+    metadata: DocumentMetadata | None = None
 
     @field_validator("doc_id")
     @classmethod

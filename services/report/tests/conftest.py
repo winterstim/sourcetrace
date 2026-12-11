@@ -181,6 +181,32 @@ class Seeder:
             )
         return extraction_id
 
+    def metadata_value(
+        self,
+        doc_id: str,
+        field_path: str,
+        value_raw: str,
+        detail: str | None = "SEC EDGAR metadata (accession 0000900001-26-000010, form 10-K)",
+    ) -> UUID:
+        extraction_id = uuid4()
+        self._exec(
+            "INSERT INTO extract.verified_extractions (extraction_id, doc_run_id, doc_id, "
+            "doc_type, schema_version, field_path, value_raw, value_normalized, value_type, "
+            "currency, provenance, provenance_detail) "
+            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', NULL, "
+            "'metadata', %s)",
+            (
+                extraction_id,
+                self.doc_runs[doc_id],
+                doc_id,
+                field_path,
+                value_raw,
+                json.dumps(value_raw),
+                detail,
+            ),
+        )
+        return extraction_id
+
     def citation(
         self,
         extraction_id: UUID,

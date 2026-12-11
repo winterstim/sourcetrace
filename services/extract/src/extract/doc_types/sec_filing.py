@@ -41,6 +41,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             required=True,
             example="0000900001",
             keywords=("central index key", "cik", "commission file number"),
+            metadata_key="cik",
         ),
         FieldSpec(
             field_path="filing_date",
@@ -49,6 +50,7 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             required=True,
             example="2026-02-24",
             keywords=("date of report", "filed", "filing date", "pursuant to section"),
+            metadata_key="filing_date",
         ),
         FieldSpec(
             field_path="total_revenue",

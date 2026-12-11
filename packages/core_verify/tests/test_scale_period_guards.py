@@ -7,17 +7,20 @@ import pytest
 
 from core_verify import (
     FieldCandidate,
+    NormalizedNumeric,
     PageToken,
     ParsedDocument,
     ParsedPage,
     ReasonCode,
     TokenCitation,
+    VerificationReport,
     parse_document,
     verify_extraction_with_scale_guard,
 )
 from core_verify.html_split import CARRIED_SCALE_PREFIX
 from core_verify.scale import apply_scale_guard, scale_context_for_citation
 from core_verify.scale_text import find_scale_mentions, is_scale_note
+from core_verify.table_headers import is_header_cell, is_header_row
 
 _DOC_ID = "cd" * 32
 _FILLER = "".join(
@@ -478,3 +481,182 @@ def test_subpage_count_is_capped(tmp_path: Path) -> None:
     html = "<html><body>" + "".join(f"<p>tiny {i}</p><hr>" for i in range(3_000)) + "</body></html>"
     doc = _parse(tmp_path, html, html_page_max_chars=40)
     assert doc.page_count <= 1_000
+
+
+# --- values returned already multiplied by the table scale -----------------------------------
+
+
+def _scaled_report(doc: ParsedDocument, cand: FieldCandidate) -> VerificationReport:
+    return verify_extraction_with_scale_guard(
+        doc, [cand], scale_field_paths={"amount"}, period_field_paths={"amount"}
+    )
+
+
+_MILLIONS = {"scale_phrase": "in millions", "scale_factor": 1_000_000}
+_REVENUE_ROW = "<tr><td>Total revenues</td><td>$</td><td>45,915</td><td>$</td><td>41,000</td></tr>"
+
+
+def test_prescaled_value_verifies_and_is_stored_like_the_unscaled_answer(tmp_path: Path) -> None:
+    doc = _parse(tmp_path, _income(_YEARS, _REVENUE_ROW))
+    page = doc.pages[0]
+    plain = _scaled_report(doc, _candidate(page, "45,915", value="45915", **_MILLIONS))
+    prescaled = _scaled_report(doc, _candidate(page, "45,915", value="45915000000", **_MILLIONS))
+    assert plain.verified and prescaled.verified and not prescaled.rejected
+    assert prescaled.verified[0] == plain.verified[0]
+    stored = prescaled.verified[0]
+    assert stored.scale_factor == 1_000_000
+    assert isinstance(stored.value_normalized, NormalizedNumeric)
+    assert stored.value_normalized.amount_minor_units == 45_915_000_000 * 100
+    assert stored.value_normalized.raw_numeric == "45915"
+    # The prior-year cell is still caught by the period guard after the same multiplication.
+    prior = _scaled_report(doc, _candidate(page, "41,000", value="41000000000", **_MILLIONS))
+    assert not prior.verified and "Period mismatch" in prior.rejected[0].reason_detail
+
+
+def test_prescaled_value_with_decimals_and_currency_symbol(tmp_path: Path) -> None:
+    doc = _parse(tmp_path, _income("", "<tr><td>Cash</td><td>$</td><td>584,069</td></tr>"))
+    page = doc.pages[0]
+    report = _scaled_report(
+        doc, _candidate(page, "$ 584,069", value="584069000000.00", **_MILLIONS)
+    )
+    assert report.verified and report.verified[0].value_raw == "584069"
+
+
+def test_prescaled_value_is_rejected_when_the_scale_is_not_verified(tmp_path: Path) -> None:
+    doc = _parse(tmp_path, _income("", "<tr><td>Cash</td><td>45,915</td></tr>"))
+    page = doc.pages[0]
+    no_citation = _scaled_report(
+        doc, _candidate(page, "45,915", value="45915000000", scale_factor=1_000_000)
+    )
+    assert not no_citation.verified
+    assert no_citation.rejected[0].reason_code == ReasonCode.SCALE_UNVERIFIED
+    wrong_scale = _scaled_report(
+        doc,
+        _candidate(
+            page,
+            "45,915",
+            value="45915000000",
+            scale_phrase="in millions",
+            scale_factor=1_000,
+        ),
+    )
+    assert not wrong_scale.verified
+    unit_scale = _scaled_report(doc, _candidate(page, "45,915", value="45915000000"))
+    assert not unit_scale.verified
+
+
+def test_prescaled_value_must_equal_cell_times_the_declared_scale(tmp_path: Path) -> None:
+    doc = _parse(tmp_path, _income("", "<tr><td>Cash</td><td>45,915</td></tr>"))
+    page = doc.pages[0]
+    for wrong in ("45915000", "459150000000", "45916000000"):
+        report = _scaled_report(doc, _candidate(page, "45,915", value=wrong, **_MILLIONS))
+        assert not report.verified
+        assert report.rejected[0].reason_code == ReasonCode.VALUE_MISMATCH
+
+
+# --- period headers: split dates, labels in the first column, captions -----------------------
+
+_DATE_HEADERS = (
+    '<tr><th></th><th colspan="2">Three Months Ended</th><th colspan="2">Six Months Ended</th></tr>'
+    '<tr><th></th><th colspan="2">June 30,</th><th colspan="2">June 30,</th></tr>'
+    "<tr><th></th><th>2025</th><th>2026</th><th>2025</th><th>2026</th></tr>"
+)
+_DATE_ROW = "<tr><td>Revenues</td><td>96</td><td>119</td><td>186</td><td>229</td></tr>"
+
+
+def _mk(page: ParsedPage, value: str) -> FieldCandidate:
+    return _candidate(page, value, value=value, **_MILLIONS)  # type: ignore[arg-type]
+
+
+def test_month_day_header_row_does_not_hide_the_year_row(tmp_path: Path) -> None:
+    for cell in ("June 30,", "Dec. 31,", "September 27, 2025", "Q4 2025", "2025 2024", "FY25"):
+        assert is_header_cell(cell), cell
+    assert not is_header_cell("96,428")
+    assert is_header_row(["", "June 30,", "", "June 30,"])
+
+    doc = _parse(tmp_path, _income(_DATE_HEADERS, _DATE_ROW))
+    page = doc.pages[0]
+    assert _verify(doc, _mk(page, "119"), periods=True)[0]
+    assert _verify(doc, _mk(page, "229"), periods=True)[0]
+    ok, detail = _verify(doc, _mk(page, "96"), periods=True)
+    assert not ok and "2025" in detail and "2026" in detail
+
+
+_SEGMENT_HEAD = (
+    "<tr><th></th><th>Compute</th><th>Graphics</th><th>Total</th></tr>"
+    "<tr><th>Three Months Ended Jul 26, 2026</th><th></th><th></th><th></th></tr>"
+)
+_SEGMENT_ROW = "<tr><td>Revenue</td><td>88</td><td>7</td><td>95</td></tr>"
+
+
+def test_period_in_the_first_column_of_a_header_row_covers_every_column(tmp_path: Path) -> None:
+    doc = _parse(tmp_path, _income(_SEGMENT_HEAD, _SEGMENT_ROW))
+    assert _verify(doc, _mk(doc.pages[0], "95"), periods=True)[0]
+
+
+def test_single_table_period_older_than_the_page_is_rejected(tmp_path: Path) -> None:
+    later = (
+        "<table><tr><th>Item</th><th>2027</th><th>2026</th></tr>"
+        "<tr><td>Other</td><td>5</td><td>4</td></tr></table>"
+    )
+    html = (
+        "<html><body><p>(in millions)</p>"
+        f"<table>{_SEGMENT_HEAD}{_SEGMENT_ROW}</table>{later}</body></html>"
+    )
+    doc = _parse(tmp_path, html)
+    ok, detail = _verify(doc, _mk(doc.pages[0], "95"), periods=True)
+    assert not ok and "not the most recent period" in detail
+
+
+def test_caption_above_a_table_names_its_period(tmp_path: Path) -> None:
+    table = (
+        "<table><tr><th>Item</th><th>Compute</th><th>Total</th></tr>"
+        "<tr><td>Revenue</td><td>88</td><td>95</td></tr></table>"
+    )
+    html = (
+        f"<html><body><p>(in millions)</p><p>Year Ended December 31, 2025</p>{table}</body></html>"
+    )
+    doc = _parse(tmp_path, html)
+    assert _verify(doc, _mk(doc.pages[0], "95"), periods=True)[0]
+
+
+def test_caption_with_two_years_maps_columns_by_position(tmp_path: Path) -> None:
+    table = "<table><tr><td>Revenue</td><td>88</td><td>75</td></tr></table>"
+    html = (
+        "<html><body><p>(in millions)</p>"
+        f"<p>Years Ended December 31, 2025 and 2024</p>{table}</body></html>"
+    )
+    doc = _parse(tmp_path, html)
+    assert _verify(doc, _mk(doc.pages[0], "88"), periods=True)[0]
+    assert not _verify(doc, _mk(doc.pages[0], "75"), periods=True)[0]
+
+
+def test_change_columns_and_missing_periods_still_fail_closed(tmp_path: Path) -> None:
+    with_change = (
+        "<table><tr><th>Item</th><th>Amount</th><th>% Change</th></tr>"
+        "<tr><td>Revenue</td><td>88</td><td>12</td></tr></table>"
+    )
+    html = (
+        "<html><body><p>(in millions)</p>"
+        f"<p>Year Ended December 31, 2025</p>{with_change}</body></html>"
+    )
+    doc = _parse(tmp_path, html)
+    ok, detail = _verify(doc, _mk(doc.pages[0], "12"), periods=True)
+    assert not ok and "Period mismatch" in detail
+
+    no_period = (
+        "<html><body><p>(in millions)</p><p>Overview of the business</p>"
+        "<table><tr><th>Item</th><th>A</th><th>B</th></tr>"
+        "<tr><td>Revenue</td><td>88</td><td>75</td></tr></table></body></html>"
+    )
+    doc2 = _parse(tmp_path, no_period)
+    assert not _verify(doc2, _mk(doc2.pages[0], "75"), periods=True)[0]
+
+
+def test_abbreviated_month_with_a_dot_keeps_the_year_of_the_period_phrase() -> None:
+    from core_verify.periods import _period_years
+
+    assert _period_years("Fiscal Year Ended Dec. 31, 2025") == [2025]
+    assert _period_years("Years Ended Sept. 27, 2025 and Sept. 28, 2024") == [2025, 2024]
+    # A sentence end still stops the phrase.
+    assert _period_years("Results as of today. Revenue grew in 2019.") == []

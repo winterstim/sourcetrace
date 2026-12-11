@@ -15,6 +15,8 @@ _PERIOD_PHRASES = {
     "period_end": "period ending",
 }
 
+METADATA_SOURCE_LABEL = "from SEC EDGAR metadata"
+
 SOURCE_LABELS = {
     "extract": "Document extraction",
     "clean_reconcile": "Ledger cleaning",

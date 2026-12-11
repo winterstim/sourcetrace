@@ -17,6 +17,7 @@ from extract.models import (
     DocumentExtractionOutcome,
     DocumentInput,
     DocumentManifest,
+    DocumentMetadata,
     DocumentPageRecord,
     ExtractStatusReport,
     ReviewQueueItem,
@@ -111,9 +112,21 @@ def load_manifest_documents(
                 file_path=file_path,
                 locale_hint=entry.locale_hint,
                 ground_truth_path=truth_path,
+                metadata=entry.metadata(),
             )
         )
     return docs
+
+
+def _metadata_from_row(row: Sequence[Any]) -> DocumentMetadata | None:
+    cik, accession, form_type, filing_date = row
+    found = DocumentMetadata(
+        cik=None if cik is None else str(cik).strip() or None,
+        accession_number=None if accession is None else str(accession).strip() or None,
+        form_type=None if form_type is None else str(form_type).strip() or None,
+        filing_date=filing_date,
+    )
+    return None if found.is_empty() else found
 
 
 def fetch_documents_by_ids(
@@ -129,7 +142,8 @@ def fetch_documents_by_ids(
     with get_connection("extract", settings=settings) as conn:
         rows = conn.execute(
             """
-            SELECT doc_id, doc_type, mime_type, file_path, locale_hint, ground_truth_path
+            SELECT doc_id, doc_type, mime_type, file_path, locale_hint, ground_truth_path,
+                   cik, accession_number, form_type, filing_date
             FROM ingest_docs.documents
             WHERE doc_id = ANY(%s)
             """,
@@ -152,6 +166,7 @@ def fetch_documents_by_ids(
                 ground_truth_path=(
                     resolve_document_path(raw_truth_path, settings) if raw_truth_path else None
                 ),
+                metadata=_metadata_from_row(row[6:10]),
             )
         except DocumentPathError as exc:
             if rejected is None:
@@ -333,28 +348,11 @@ def _upsert_verified_and_citations(
     for field in verified_fields:
         verified_paths.append(field.field_path)
         currency_code = field.currency.strip().upper()[:3] if field.currency else None
-        row = conn.execute(
-            """
-            INSERT INTO extract.verified_extractions (
-                extraction_id, doc_run_id, doc_id, doc_type, schema_version,
-                field_path, value_raw, value_normalized, value_type, currency, verified_at
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
-            ON CONFLICT (doc_id, schema_version, field_path) DO UPDATE SET
-                doc_run_id = EXCLUDED.doc_run_id,
-                doc_type = EXCLUDED.doc_type,
-                value_raw = EXCLUDED.value_raw,
-                value_normalized = EXCLUDED.value_normalized,
-                value_type = EXCLUDED.value_type,
-                currency = EXCLUDED.currency,
-                verified_at = CASE
-                    WHEN extract.verified_extractions.doc_type = EXCLUDED.doc_type
-                     AND extract.verified_extractions.value_raw = EXCLUDED.value_raw
-                     AND extract.verified_extractions.value_normalized = EXCLUDED.value_normalized
-                     AND extract.verified_extractions.value_type = EXCLUDED.value_type
-                     AND extract.verified_extractions.currency IS NOT DISTINCT FROM
-                         EXCLUDED.currency
-                     AND EXISTS (
+        is_metadata = field.provenance == "metadata"
+        citation_unchanged = (
+            "TRUE"
+            if is_metadata
+            else """EXISTS (
                         SELECT 1 FROM extract.citations AS c
                         WHERE c.extraction_id = extract.verified_extractions.extraction_id
                           AND c.page_num = %s
@@ -363,7 +361,48 @@ def _upsert_verified_and_citations(
                           AND c.source_quote = %s
                           AND c.match_method = %s
                           AND c.match_score = %s::real
-                     )
+                     )"""
+        )
+        citation_params: tuple[Any, ...] = (
+            ()
+            if is_metadata
+            else (
+                field.page_num,
+                list(field.bbox_norm),
+                list(field.token_ids),
+                field.source_quote,
+                field.match_method,
+                field.match_score,
+            )
+        )
+        row = conn.execute(
+            f"""
+            INSERT INTO extract.verified_extractions (
+                extraction_id, doc_run_id, doc_id, doc_type, schema_version,
+                field_path, value_raw, value_normalized, value_type, currency, verified_at,
+                provenance, provenance_detail
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+            ON CONFLICT (doc_id, schema_version, field_path) DO UPDATE SET
+                doc_run_id = EXCLUDED.doc_run_id,
+                doc_type = EXCLUDED.doc_type,
+                value_raw = EXCLUDED.value_raw,
+                value_normalized = EXCLUDED.value_normalized,
+                value_type = EXCLUDED.value_type,
+                currency = EXCLUDED.currency,
+                provenance = EXCLUDED.provenance,
+                provenance_detail = EXCLUDED.provenance_detail,
+                verified_at = CASE
+                    WHEN extract.verified_extractions.doc_type = EXCLUDED.doc_type
+                     AND extract.verified_extractions.value_raw = EXCLUDED.value_raw
+                     AND extract.verified_extractions.value_normalized = EXCLUDED.value_normalized
+                     AND extract.verified_extractions.value_type = EXCLUDED.value_type
+                     AND extract.verified_extractions.currency IS NOT DISTINCT FROM
+                         EXCLUDED.currency
+                     AND extract.verified_extractions.provenance = EXCLUDED.provenance
+                     AND extract.verified_extractions.provenance_detail IS NOT DISTINCT FROM
+                         EXCLUDED.provenance_detail
+                     AND {citation_unchanged}
                     THEN extract.verified_extractions.verified_at
                     ELSE EXCLUDED.verified_at
                 END
@@ -381,12 +420,9 @@ def _upsert_verified_and_citations(
                 field.value_type,
                 currency_code,
                 outcome.finished_at,
-                field.page_num,
-                list(field.bbox_norm),
-                list(field.token_ids),
-                field.source_quote,
-                field.match_method,
-                field.match_score,
+                field.provenance,
+                field.provenance_detail,
+                *citation_params,
             ),
         ).fetchone()
         if row is None:
@@ -399,6 +435,8 @@ def _upsert_verified_and_citations(
             "DELETE FROM extract.citations WHERE extraction_id = %s",
             (extraction_id,),
         )
+        if is_metadata:
+            continue
         conn.execute(
             """
             INSERT INTO extract.citations (

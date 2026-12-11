@@ -59,6 +59,7 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
                 None if fact.bbox_norm is None else str(list(fact.bbox_norm)),
                 proof_url(site_base_url, fact.doc_id, fact.page_num, fact.field_path),
                 1 if first else 0,
+                "SEC EDGAR metadata" if fact.from_metadata else "document",
             ]
         )
     facts = Sheet(
@@ -73,6 +74,7 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
             "bbox_norm",
             "proof_url",
             "extraction_row",
+            "source",
         ),
         facts_rows,
     )
