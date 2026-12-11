@@ -378,7 +378,9 @@ def test_meta_muse_json_object_fallback_and_model_api_key_and_custom_base_url() 
     with respx.mock as mock:
         route = mock.post("https://custom.muse.example/v1/chat/completions").mock(
             side_effect=[
-                httpx.Response(400, json={"error": {"message": "json_schema unsupported"}}),
+                httpx.Response(
+                    400, json={"error": {"message": "response_format json_schema unsupported"}}
+                ),
                 httpx.Response(200, json=_muse_ok_json()),
             ]
         )
@@ -403,7 +405,9 @@ def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_err
         with respx.mock as mock:
             route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
                 side_effect=[
-                    httpx.Response(400, json={"error": {"message": "json_schema unsupported"}}),
+                    httpx.Response(
+                        400, json={"error": {"message": "response_format json_schema unsupported"}}
+                    ),
                     httpx.Response(200, json=_muse_ok_json()),
                 ]
             )
@@ -412,6 +416,7 @@ def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_err
         assert resp.parsed == _ExtractionReply(answer="ok", confidence=9)
         assert len(route.calls) == 2
 
+        llm_drivers.reset_muse_format_memory()
         bad_muse = _muse_ok_json()
         bad_muse["choices"] = [
             {
@@ -423,7 +428,9 @@ def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_err
         with respx.mock as mock:
             bad_route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
                 side_effect=[
-                    httpx.Response(400, json={"error": {"message": "json_schema unsupported"}}),
+                    httpx.Response(
+                        400, json={"error": {"message": "response_format json_schema unsupported"}}
+                    ),
                     httpx.Response(200, json=bad_muse),
                 ]
             )

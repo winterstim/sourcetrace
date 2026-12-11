@@ -121,6 +121,7 @@ def _settings(tmp_path: Path, **overrides: Any) -> ExtractSettings:
         "extract_max_pages_selected": 6,
         "extract_chunk_max_pages": 1,
         "extract_chunk_max_chars": 20_000,
+        "extract_optional_field_chunks": 10,
     }
     values.update(overrides)
     return ExtractSettings(**values)
@@ -520,7 +521,9 @@ def test_settings_defaults_and_adapter_forwarding(tmp_path: Path) -> None:
     assert settings.extract_chunking_enabled is True
     assert settings.extract_chunk_max_chars == 40_000
     assert settings.extract_chunk_max_pages == 4
-    assert settings.extract_max_pages_selected == 12
+    assert settings.extract_max_pages_selected == 6
+    assert settings.extract_optional_field_chunks == 2
+    assert settings.extract_page_score_cutoff == 0.3
     assert settings.extract_json_repair_retry is True
     forwarded = _settings(
         tmp_path,

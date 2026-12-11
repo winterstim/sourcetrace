@@ -32,6 +32,7 @@ from extract.chunking import (
 )
 from extract.config import ExtractSettings
 from extract.doc_types import DocTypeSpec, default_output_to_candidates, get_doc_type
+from extract.doc_types.base import FieldSpec
 from extract.errors import DocumentIntegrityError, ExtractionBudgetError
 from extract.models import (
     DocumentExtractionOutcome,
@@ -40,7 +41,7 @@ from extract.models import (
     ReviewQueueItem,
     reason_priority,
 )
-from extract.page_select import select_pages
+from extract.page_select import PageScore, select_pages
 from extract.prompts import MAX_BATCH_REQUESTS, MAX_BATCH_TEXT_CHARS, build_extraction_batches
 from llm_adapter import (
     AdapterError,
@@ -48,8 +49,10 @@ from llm_adapter import (
     ProviderHTTPError,
     ProviderRefusalError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     RateLimitError,
     SchemaValidationError,
+    TruncatedOutputError,
     call_structured,
 )
 from llm_adapter.config import ProviderName
@@ -104,6 +107,18 @@ _ERROR_ROUTES: dict[type[AdapterError], _ErrorRoute] = {
         doc_status="failed",
         log_event="extract_provider_error",
         is_error=True,
+    ),
+    ProviderUnavailableError: _ErrorRoute(
+        reason_code=ReasonCode.LLM_ERROR,
+        doc_status="failed",
+        log_event="extract_provider_unavailable",
+        is_error=True,
+    ),
+    TruncatedOutputError: _ErrorRoute(
+        reason_code=ReasonCode.SCHEMA_INVALID,
+        doc_status="partial",
+        log_event="extract_output_truncated",
+        is_error=False,
     ),
 }
 _HANDLED_PROVIDER_ERRORS = tuple(_ERROR_ROUTES)
@@ -306,6 +321,39 @@ class _ExtractionResult:
     token_output: int = 0
     cost_usd: Decimal = Decimal("0")
     error_detail: str | None = None
+    provider_unavailable: bool = False
+
+
+def _verified_from_answered_batches(
+    batch_verified: list[VerifiedField],
+) -> tuple[list[VerifiedField], list[RejectedField]]:
+    """Keep verified fields from batches that were answered before a later batch failed.
+
+    A path verified identically more than once collapses to one field; differing values are
+    left for review rather than guessed.
+    """
+    by_path: dict[str, list[VerifiedField]] = {}
+    for field in batch_verified:
+        by_path.setdefault(field.field_path, []).append(field)
+    kept: list[VerifiedField] = []
+    conflicts: list[RejectedField] = []
+    for path, fields in by_path.items():
+        first = fields[0]
+        if all(
+            (f.value_normalized, f.value_type, f.currency, f.scale_factor)
+            == (first.value_normalized, first.value_type, first.currency, first.scale_factor)
+            for f in fields[1:]
+        ):
+            kept.append(first)
+        else:
+            conflicts.append(
+                RejectedField(
+                    field_path=path,
+                    reason_code=ReasonCode.SCHEMA_INVALID,
+                    reason_detail="Ambiguous verified values across document parts",
+                )
+            )
+    return kept, conflicts
 
 
 def _extract_whole_document(
@@ -338,6 +386,7 @@ def _extract_whole_document(
 
     batch_verified: list[VerifiedField] = []
     batch_rejected: list[RejectedField] = []
+    provider_unavailable = False
     for index, messages in enumerate(batches):
         key = f"{run_id}:{doc.doc_id}:{doc_type_spec.schema_version}"
         if len(batches) > 1:
@@ -371,6 +420,16 @@ def _extract_whole_document(
             )
             token_input += failed_input
             token_output += failed_output
+            provider_unavailable = isinstance(exc, ProviderUnavailableError)
+            # Fields verified by earlier answered batches survive the failure of a later one.
+            kept, kept_conflicts = _verified_from_answered_batches(batch_verified)
+            answered = {f.field_path for f in kept} | {c.field_path for c in kept_conflicts}
+            verified_fields, rejected_fields = _reconcile_outcome_fields(
+                kept,
+                [*kept_conflicts, *(r for r in rejected_fields if r.field_path not in answered)],
+            )
+            if verified_fields:
+                doc_status = "partial"
             break
         token_input += llm_response.usage.input_tokens
         token_output += llm_response.usage.output_tokens
@@ -532,6 +591,7 @@ def _extract_whole_document(
         token_output=token_output,
         cost_usd=cost_usd,
         error_detail=error_detail,
+        provider_unavailable=provider_unavailable,
     )
 
 
@@ -560,6 +620,24 @@ def _drop_unrequested_rejections(
     return [r for r in rejected if r.field_path in requested or r.field_path not in known]
 
 
+def _apply_score_cutoff(selected: list[PageScore], cutoff: float) -> list[PageScore]:
+    """Drop selected pages scoring below ``cutoff`` times the best page's score."""
+    if not selected or cutoff <= 0:
+        return selected
+    top = max(item.score for item in selected)
+    kept = [item for item in selected if item.score >= cutoff * top]
+    return kept or selected[:1]
+
+
+def _fields_for_chunk(
+    unresolved: list[FieldSpec], position: int, optional_chunks: int
+) -> list[FieldSpec]:
+    """Required fields are chased through every chunk; optional ones only in the first few."""
+    if position < optional_chunks:
+        return unresolved
+    return [f for f in unresolved if f.required]
+
+
 def _extract_in_chunks(
     doc: DocumentInput,
     *,
@@ -571,8 +649,9 @@ def _extract_in_chunks(
     resolved_model: str,
 ) -> _ExtractionResult:
     """Select relevant pages, then ask only for still-unresolved fields, chunk by chunk."""
-    selected = select_pages(
-        parsed_doc, doc_type_spec, max_pages=settings.extract_max_pages_selected
+    selected = _apply_score_cutoff(
+        select_pages(parsed_doc, doc_type_spec, max_pages=settings.extract_max_pages_selected),
+        settings.extract_page_score_cutoff,
     )
     chunks = plan_chunks(
         parsed_doc,
@@ -594,12 +673,14 @@ def _extract_in_chunks(
     total_chars = 0
     failed_chunks = 0
     answered_chunks = 0
+    provider_unavailable = False
 
-    for chunk in chunks:
-        if not unresolved:
+    for position, chunk in enumerate(chunks):
+        asked = _fields_for_chunk(unresolved, position, settings.extract_optional_field_chunks)
+        if not asked:
             break
-        restricted = replace(doc_type_spec, fields=tuple(unresolved))
-        requested = frozenset(f.field_path for f in unresolved)
+        restricted = replace(doc_type_spec, fields=tuple(asked))
+        requested = frozenset(f.field_path for f in asked)
         batches = build_extraction_batches(
             parsed_doc,
             restricted,
@@ -658,6 +739,9 @@ def _extract_in_chunks(
                         rejected=tuple(r for r in failed_fields if r.field_path in requested),
                     )
                 )
+                if isinstance(exc, ProviderUnavailableError):
+                    provider_unavailable = True
+                    break
                 continue
             answered_chunks += 1
             token_input += llm_response.usage.input_tokens
@@ -686,6 +770,8 @@ def _extract_in_chunks(
                     ),
                 )
             )
+        if provider_unavailable:
+            break
         resolved = {v.field_path for r in results for v in r.verified}
         unresolved = [f for f in doc_type_spec.fields if f.field_path not in resolved]
 
@@ -702,6 +788,7 @@ def _extract_in_chunks(
             token_output=token_output,
             cost_usd=cost_usd,
             error_detail=error_detail,
+            provider_unavailable=provider_unavailable,
         )
     if failed_chunks:
         _logger.warning(
@@ -720,9 +807,13 @@ def _extract_in_chunks(
                     field_path=field_spec.field_path,
                     proposed_value=None,
                     proposed_citation=None,
-                    reason_code=ReasonCode.SCHEMA_INVALID,
+                    reason_code=(
+                        ReasonCode.LLM_ERROR if provider_unavailable else ReasonCode.SCHEMA_INVALID
+                    ),
                     reason_detail=(
-                        f"Missing required field {field_spec.field_path!r} in selected pages"
+                        "Provider unavailable; remaining chunks were skipped"
+                        if provider_unavailable
+                        else f"Missing required field {field_spec.field_path!r} in selected pages"
                     ),
                 )
             )
@@ -735,6 +826,7 @@ def _extract_in_chunks(
         token_output=token_output,
         cost_usd=cost_usd,
         error_detail=error_detail,
+        provider_unavailable=provider_unavailable,
     )
 
 
@@ -794,6 +886,7 @@ def extract_document(
     token_output = result.token_output
     cost_usd = result.cost_usd
     error_detail = result.error_detail
+    provider_unavailable = result.provider_unavailable
 
     finished_at = datetime.now(UTC)
     duration_ms = max(0, round((time.monotonic() - start_mono) * 1000))
@@ -824,4 +917,5 @@ def extract_document(
         started_at=started_at,
         finished_at=finished_at,
         error_detail=error_detail,
+        provider_unavailable=provider_unavailable,
     )

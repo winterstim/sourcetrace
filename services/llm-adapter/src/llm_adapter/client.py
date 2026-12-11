@@ -15,6 +15,7 @@ from tenacity import (
     retry_if_exception,
 )
 
+from llm_adapter.breaker import check_breaker, record_failure, record_success
 from llm_adapter.call_log import CallLogRecord, CallLogStatus, write_call_log
 from llm_adapter.config import LLMAdapterSettings, resolve_api_key
 from llm_adapter.drivers import (
@@ -31,9 +32,11 @@ from llm_adapter.models import (
     ProviderHTTPError,
     ProviderRefusalError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     RateLimitError,
     SchemaValidationError,
     TokenUsage,
+    TruncatedOutputError,
 )
 from llm_adapter.pacing import (
     allowed_retries,
@@ -55,7 +58,12 @@ _HANDLED_DISPATCH_ERRORS = (
     ProviderTimeoutError,
     ProviderHTTPError,
     ProviderRefusalError,
+    ProviderUnavailableError,
+    TruncatedOutputError,
 )
+_REPAIR_ATTEMPT_BASE = 1000
+_REPAIR_ATTEMPT_STRIDE = 100
+_REPAIR_MAX_TRIES = 3
 
 _logger = structlog.get_logger("llm_adapter.client")
 
@@ -401,9 +409,10 @@ def _process_raw_result[T: BaseModel](
     return response, record, None
 
 
-def _repair_attempt_number(request: LLMRequest[Any], attempt_num: int) -> int:
-    """Number a repair call above every possible retry attempt so call-log keys never collide."""
-    return attempt_num + request.max_retries + 1
+def _repair_attempt_number(attempt_num: int, repair_try: int = 0) -> int:
+    """Number a repair call in its own range (1000+) so call-log keys never collide with
+    the numbered retry attempts of the first call."""
+    return _REPAIR_ATTEMPT_BASE + _REPAIR_ATTEMPT_STRIDE * repair_try + attempt_num
 
 
 def _merge_usage(first: TokenUsage, second: TokenUsage) -> TokenUsage:
@@ -447,6 +456,35 @@ def _repair_enabled(settings: LLMAdapterSettings) -> bool:
     return settings.json_repair_retry
 
 
+def _repair_failed(
+    schema_err: SchemaValidationError,
+    first_raw: RawProviderResult,
+) -> SchemaValidationError:
+    """The original schema error (with the first call's tokens) when repair cannot help."""
+    return SchemaValidationError(
+        schema_err.validation_detail,
+        raw_text=schema_err.raw_text,
+        provider_request_id=schema_err.provider_request_id,
+        input_tokens=first_raw.input_tokens + (schema_err.input_tokens or 0),
+        output_tokens=first_raw.output_tokens + (schema_err.output_tokens or 0),
+    )
+
+
+def _repair_wait(exc: AdapterError, try_number: int, settings: LLMAdapterSettings) -> float | None:
+    """Seconds to wait before another repair try, or None when repair should give up."""
+    if not exc.retryable or try_number >= _REPAIR_MAX_TRIES:
+        return None
+    wait = compute_wait(
+        exc,
+        try_number,
+        base_s=settings.retry_backoff_base_s,
+        cap_s=settings.retry_backoff_cap_s,
+    )
+    if wait > settings.retry_max_total_wait_s:
+        return None
+    return wait
+
+
 def _repair_sync[T: BaseModel](
     request: LLMRequest[T],
     send_request: LLMRequest[T],
@@ -460,43 +498,57 @@ def _repair_sync[T: BaseModel](
     attempt_num: int,
     total_start: float,
 ) -> LLMResponse[T]:
-    """Make one repair call that shows the model its validation error; fail closed after it."""
+    """Make a repair call that shows the model its validation error; fail closed after it.
+
+    The repair has its own small retry loop so a rate limit here never replays the first call.
+    """
     repair_request = build_repair_request(
         send_request, first_raw.raw_text, schema_err.validation_detail
     )
-    repair_num = _repair_attempt_number(request, attempt_num)
-    start = time.monotonic()
-    try:
-        _acquire_slot_sync(request, settings)
-        raw = dispatch_sync(repair_request, api_key, settings, http_client)
-    except _HANDLED_DISPATCH_ERRORS as exc:
-        latency = max(0, round((time.monotonic() - start) * 1000))
-        write_call_log(
-            _build_failure_record(
-                request,
-                exc,
-                settings=settings,
-                prompt_sha256=prompt_sha256,
-                attempt_num=repair_num,
-                attempt_latency_ms=latency,
-            ),
+    for try_number in range(1, _REPAIR_MAX_TRIES + 1):
+        repair_num = _repair_attempt_number(attempt_num, try_number - 1)
+        start = time.monotonic()
+        try:
+            _acquire_slot_sync(request, settings)
+            raw = dispatch_sync(repair_request, api_key, settings, http_client)
+        except _HANDLED_DISPATCH_ERRORS as exc:
+            latency = max(0, round((time.monotonic() - start) * 1000))
+            write_call_log(
+                _build_failure_record(
+                    request,
+                    exc,
+                    settings=settings,
+                    prompt_sha256=prompt_sha256,
+                    attempt_num=repair_num,
+                    attempt_latency_ms=latency,
+                ),
+                settings,
+            )
+            wait = _repair_wait(exc, try_number, settings)
+            if wait is None:
+                raise _repair_failed(schema_err, first_raw) from None
+            get_clock().sleep(wait)
+            continue
+        response, record, err = _process_raw_result(
+            request,
+            raw,
             settings,
+            prompt_sha256=prompt_sha256,
+            attempt_num=repair_num,
+            attempt_start=start,
+            total_start=total_start,
+            tolerant=True,
         )
-        raise
-    response, record, err = _process_raw_result(
-        request,
-        raw,
-        settings,
-        prompt_sha256=prompt_sha256,
-        attempt_num=repair_num,
-        attempt_start=start,
-        total_start=total_start,
-        tolerant=True,
-    )
-    write_call_log(record, settings)
-    return _finish_repair(
-        request, first_raw, _build_usage(request, first_raw), response, err, attempt_num=attempt_num
-    )
+        write_call_log(record, settings)
+        return _finish_repair(
+            request,
+            first_raw,
+            _build_usage(request, first_raw),
+            response,
+            err,
+            attempt_num=attempt_num,
+        )
+    raise _repair_failed(schema_err, first_raw)
 
 
 async def _repair_async[T: BaseModel](
@@ -516,40 +568,79 @@ async def _repair_async[T: BaseModel](
     repair_request = build_repair_request(
         send_request, first_raw.raw_text, schema_err.validation_detail
     )
-    repair_num = _repair_attempt_number(request, attempt_num)
-    start = time.monotonic()
-    try:
-        await _acquire_slot_async(request, settings)
-        raw = await dispatch_async(repair_request, api_key, settings, http_client)
-    except _HANDLED_DISPATCH_ERRORS as exc:
-        latency = max(0, round((time.monotonic() - start) * 1000))
-        await asyncio.to_thread(
-            write_call_log,
-            _build_failure_record(
-                request,
-                exc,
-                settings=settings,
-                prompt_sha256=prompt_sha256,
-                attempt_num=repair_num,
-                attempt_latency_ms=latency,
-            ),
+    for try_number in range(1, _REPAIR_MAX_TRIES + 1):
+        repair_num = _repair_attempt_number(attempt_num, try_number - 1)
+        start = time.monotonic()
+        try:
+            await _acquire_slot_async(request, settings)
+            raw = await dispatch_async(repair_request, api_key, settings, http_client)
+        except _HANDLED_DISPATCH_ERRORS as exc:
+            latency = max(0, round((time.monotonic() - start) * 1000))
+            await asyncio.to_thread(
+                write_call_log,
+                _build_failure_record(
+                    request,
+                    exc,
+                    settings=settings,
+                    prompt_sha256=prompt_sha256,
+                    attempt_num=repair_num,
+                    attempt_latency_ms=latency,
+                ),
+                settings,
+            )
+            wait = _repair_wait(exc, try_number, settings)
+            if wait is None:
+                raise _repair_failed(schema_err, first_raw) from None
+            await get_clock().asleep(wait)
+            continue
+        response, record, err = _process_raw_result(
+            request,
+            raw,
             settings,
+            prompt_sha256=prompt_sha256,
+            attempt_num=repair_num,
+            attempt_start=start,
+            total_start=total_start,
+            tolerant=True,
         )
-        raise
-    response, record, err = _process_raw_result(
-        request,
-        raw,
-        settings,
-        prompt_sha256=prompt_sha256,
-        attempt_num=repair_num,
-        attempt_start=start,
-        total_start=total_start,
-        tolerant=True,
+        await asyncio.to_thread(write_call_log, record, settings)
+        return _finish_repair(
+            request,
+            first_raw,
+            _build_usage(request, first_raw),
+            response,
+            err,
+            attempt_num=attempt_num,
+        )
+    raise _repair_failed(schema_err, first_raw)
+
+
+def _breaker_model(request: LLMRequest[Any], settings: LLMAdapterSettings) -> str:
+    return resolve_log_model(request, settings)
+
+
+def _note_breaker_failure(
+    request: LLMRequest[Any], exc: AdapterError, settings: LLMAdapterSettings
+) -> None:
+    """Count an exhausted retryable failure; a daily-quota error opens the breaker at once."""
+    if not (exc.retryable or isinstance(exc, ProviderUnavailableError)):
+        return
+    opened = record_failure(
+        request.provider,
+        _breaker_model(request, settings),
+        threshold=settings.breaker_failure_threshold,
+        cooldown_s=settings.breaker_cooldown_s,
+        reason=type(exc).__name__,
+        force_open=isinstance(exc, ProviderUnavailableError),
     )
-    await asyncio.to_thread(write_call_log, record, settings)
-    return _finish_repair(
-        request, first_raw, _build_usage(request, first_raw), response, err, attempt_num=attempt_num
-    )
+    if opened:
+        _logger.error(
+            "llm_circuit_breaker_opened",
+            provider=request.provider,
+            model=_breaker_model(request, settings),
+            cooldown_s=settings.breaker_cooldown_s,
+            error_type=type(exc).__name__,
+        )
 
 
 def call_structured[T: BaseModel](
@@ -558,9 +649,48 @@ def call_structured[T: BaseModel](
     settings: LLMAdapterSettings | None = None,
     http_client: httpx.Client | None = None,
 ) -> LLMResponse[T]:
-    """Execute a synchronous structured-output LLM call with retries, pricing, and audit logging."""
+    """Execute a synchronous structured-output LLM call with retries, pricing, and audit logging.
+
+    A circuit breaker per (provider, model) fails fast with ProviderUnavailableError after
+    repeated exhausted retryable failures.
+    """
     resolved_settings = settings if settings is not None else LLMAdapterSettings()
     api_key = resolve_api_key(request.provider, resolved_settings)
+    check_breaker(request.provider, _breaker_model(request, resolved_settings))
+    try:
+        response = _call_structured_inner(request, resolved_settings, api_key, http_client)
+    except AdapterError as exc:
+        _note_breaker_failure(request, exc, resolved_settings)
+        raise
+    record_success(request.provider, _breaker_model(request, resolved_settings))
+    return response
+
+
+async def acall_structured[T: BaseModel](
+    request: LLMRequest[T],
+    *,
+    settings: LLMAdapterSettings | None = None,
+    http_client: httpx.AsyncClient | None = None,
+) -> LLMResponse[T]:
+    """Async twin of call_structured, with the same circuit breaker."""
+    resolved_settings = settings if settings is not None else LLMAdapterSettings()
+    api_key = resolve_api_key(request.provider, resolved_settings)
+    check_breaker(request.provider, _breaker_model(request, resolved_settings))
+    try:
+        response = await _acall_structured_inner(request, resolved_settings, api_key, http_client)
+    except AdapterError as exc:
+        _note_breaker_failure(request, exc, resolved_settings)
+        raise
+    record_success(request.provider, _breaker_model(request, resolved_settings))
+    return response
+
+
+def _call_structured_inner[T: BaseModel](
+    request: LLMRequest[T],
+    resolved_settings: LLMAdapterSettings,
+    api_key: str,
+    http_client: httpx.Client | None,
+) -> LLMResponse[T]:
     prompt_sha256 = compute_prompt_sha256(request)
     send_request = _prepare_request(request, resolved_settings)
     total_start = time.monotonic()
@@ -626,15 +756,12 @@ def call_structured[T: BaseModel](
     raise AssertionError("Unreachable")
 
 
-async def acall_structured[T: BaseModel](
+async def _acall_structured_inner[T: BaseModel](
     request: LLMRequest[T],
-    *,
-    settings: LLMAdapterSettings | None = None,
-    http_client: httpx.AsyncClient | None = None,
+    resolved_settings: LLMAdapterSettings,
+    api_key: str,
+    http_client: httpx.AsyncClient | None,
 ) -> LLMResponse[T]:
-    """Execute an async structured-output LLM call with retries, pricing, and audit logging."""
-    resolved_settings = settings if settings is not None else LLMAdapterSettings()
-    api_key = resolve_api_key(request.provider, resolved_settings)
     prompt_sha256 = compute_prompt_sha256(request)
     send_request = _prepare_request(request, resolved_settings)
     total_start = time.monotonic()

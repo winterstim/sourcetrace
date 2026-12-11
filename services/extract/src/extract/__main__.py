@@ -59,6 +59,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Override LLM model identifier",
     )
 
+    run_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-extract documents that already have a completed run for this schema and model",
+    )
+
     verify_parser = subparsers.add_parser(
         "verify",
         help="Run deterministic verification for a candidate JSON file against a document",
@@ -95,6 +101,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             limit=args.limit,
             provider=args.provider,
             model=args.model,
+            force=args.force,
         )
         payload = {
             "run_id": str(summary.run_id),
@@ -103,6 +110,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "docs_succeeded": summary.docs_succeeded,
             "docs_partial": summary.docs_partial,
             "docs_failed": summary.docs_failed,
+            "docs_skipped": summary.docs_skipped,
             "total_fields": summary.total_fields,
             "verified_fields": summary.verified_fields,
             "review_fields": summary.review_fields,
