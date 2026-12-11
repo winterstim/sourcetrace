@@ -72,7 +72,7 @@ jobs:
         env:
           ENV: ci
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/sourcetrace_platform
-        run: uv run pytest
+        run: uv run pytest --durations=15
 
       - name: Prune uv cache
         if: always()

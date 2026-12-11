@@ -117,14 +117,31 @@ class Seeder:
         )
         self._ready = True
 
-    def document(self, name: str, pages: int = 1, with_png: bool = True) -> str:
+    def document(
+        self,
+        name: str,
+        pages: int = 1,
+        with_png: bool = True,
+        *,
+        mime_type: str = "application/pdf",
+        form_type: str | None = None,
+    ) -> str:
         self._ensure_ingest_run()
         doc_id = hashlib.sha256(name.encode()).hexdigest()
+        extension = "pdf" if mime_type == "application/pdf" else "html"
         self._exec(
             "INSERT INTO ingest_docs.documents (doc_id, doc_type, mime_type, file_path, byte_size, "
-            "page_count, source_uri, first_seen_run_id) "
-            "VALUES (%s, 'synthetic_invoice', 'application/pdf', %s, 10, %s, %s, %s)",
-            (doc_id, f"synthetic/{doc_id}.pdf", pages, f"synthetic://{name}", self.ingest_run_id),
+            "page_count, source_uri, form_type, first_seen_run_id) "
+            "VALUES (%s, 'synthetic_invoice', %s, %s, 10, %s, %s, %s, %s)",
+            (
+                doc_id,
+                mime_type,
+                f"synthetic/{doc_id}.{extension}",
+                pages,
+                f"synthetic://{name}",
+                form_type,
+                self.ingest_run_id,
+            ),
         )
         doc_run_id = uuid4()
         self._exec(

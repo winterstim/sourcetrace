@@ -1,6 +1,8 @@
 import json
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -9,9 +11,9 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 import psycopg
 from psycopg import sql
 
-from core_verify import NormalizedNumeric, ReasonCode, VerifiedField
+from core_verify import GUARD_VERSION, NormalizedNumeric, ReasonCode, VerifiedField
 from extract.config import ExtractSettings
-from extract.doc_types import list_doc_types
+from extract.doc_types import UnknownDocTypeError, get_doc_type, list_doc_types
 from extract.errors import DocumentPathError, SerializationError
 from extract.models import (
     DocumentExtractionOutcome,
@@ -24,6 +26,25 @@ from extract.models import (
     reason_priority,
 )
 from sourcetrace_platform.db import get_connection
+from sourcetrace_platform.paths import page_image_name
+
+# Rejections that are a verdict of the guards on the cited evidence. When a rerun under new
+# guards (or --force) produces one for a field that already holds a verified value, the old
+# value is no longer trustworthy: it leaves the verified set and the field goes to review.
+# Model-side failures (provider error, refusal, unusable output, no citation) say nothing
+# about the old value, so it stays.
+_SUPERSEDING_REASONS = frozenset(
+    {
+        ReasonCode.VALUE_MISMATCH,
+        ReasonCode.SCALE_UNVERIFIED,
+        ReasonCode.TOKEN_MISMATCH,
+        ReasonCode.DATE_AMBIGUOUS,
+        ReasonCode.OCR_LOW_CONFIDENCE,
+    }
+)
+MISSING_REQUIRED_DETAIL = (
+    "Required field has no verified value and the model returned no usable answer for it"
+)
 
 
 def _validate_safe_relative_path(raw_path: str) -> str:
@@ -273,9 +294,9 @@ def _upsert_extraction_run(
             doc_run_id, run_id, doc_id, extractor_id, schema_version, status,
             total_fields, verified_fields, review_fields, refused_fields,
             ocr_pages, token_input, token_output, cost_usd, duration_ms,
-            started_at, finished_at
+            started_at, finished_at, guard_version
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (run_id, doc_id) DO UPDATE SET
             extractor_id = EXCLUDED.extractor_id,
             schema_version = EXCLUDED.schema_version,
@@ -290,7 +311,8 @@ def _upsert_extraction_run(
             cost_usd = EXCLUDED.cost_usd,
             duration_ms = EXCLUDED.duration_ms,
             started_at = EXCLUDED.started_at,
-            finished_at = EXCLUDED.finished_at
+            finished_at = EXCLUDED.finished_at,
+            guard_version = EXCLUDED.guard_version
         RETURNING doc_run_id
         """,
         (
@@ -311,6 +333,7 @@ def _upsert_extraction_run(
             outcome.duration_ms,
             outcome.started_at,
             outcome.finished_at,
+            GUARD_VERSION,
         ),
     ).fetchone()
     if row is None:
@@ -380,9 +403,9 @@ def _upsert_verified_and_citations(
             INSERT INTO extract.verified_extractions (
                 extraction_id, doc_run_id, doc_id, doc_type, schema_version,
                 field_path, value_raw, value_normalized, value_type, currency, verified_at,
-                provenance, provenance_detail
+                provenance, provenance_detail, guard_version
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (doc_id, schema_version, field_path) DO UPDATE SET
                 doc_run_id = EXCLUDED.doc_run_id,
                 doc_type = EXCLUDED.doc_type,
@@ -392,6 +415,7 @@ def _upsert_verified_and_citations(
                 currency = EXCLUDED.currency,
                 provenance = EXCLUDED.provenance,
                 provenance_detail = EXCLUDED.provenance_detail,
+                guard_version = EXCLUDED.guard_version,
                 verified_at = CASE
                     WHEN extract.verified_extractions.doc_type = EXCLUDED.doc_type
                      AND extract.verified_extractions.value_raw = EXCLUDED.value_raw
@@ -422,6 +446,7 @@ def _upsert_verified_and_citations(
                 outcome.finished_at,
                 field.provenance,
                 field.provenance_detail,
+                GUARD_VERSION,
                 *citation_params,
             ),
         ).fetchone()
@@ -476,7 +501,7 @@ def _upsert_review_queue(
     conn: psycopg.Connection[Any],
     *,
     doc_run_id: UUID,
-    outcome: DocumentExtractionOutcome,
+    created_at: datetime,
     review_items: Sequence[ReviewQueueItem],
     insert_only: bool = False,
 ) -> list[str]:
@@ -528,7 +553,7 @@ def _upsert_review_queue(
                 item.reason_code.value,
                 item.reason_detail,
                 item.priority,
-                outcome.finished_at,
+                created_at,
             ),
         )
     return review_paths
@@ -607,17 +632,151 @@ def completed_doc_keys(
     doc_ids: Sequence[str],
     *,
     extractor_id: str,
+    guard_version: str = GUARD_VERSION,
 ) -> set[tuple[str, str]]:
-    """Return (doc_id, schema_version) pairs already extracted to 'completed' by this extractor."""
+    """Return (doc_id, schema_version) pairs already extracted to 'completed'.
+
+    Only runs by this extractor under this guard version count: a guard change must
+    re-extract, and runs recorded before guard versions existed (NULL) never match.
+    """
     if not doc_ids:
         return set()
     with get_connection("extract", settings=settings) as conn:
         rows = conn.execute(
             "SELECT DISTINCT doc_id, schema_version FROM extract.extraction_runs "
-            "WHERE doc_id = ANY(%s) AND extractor_id = %s AND status = 'completed'",
-            (list(doc_ids), extractor_id),
+            "WHERE doc_id = ANY(%s) AND extractor_id = %s AND status = 'completed' "
+            "AND guard_version = %s",
+            (list(doc_ids), extractor_id, guard_version),
         ).fetchall()
     return {(str(row[0]).strip(), str(row[1])) for row in rows}
+
+
+def cited_pages(
+    settings: ExtractSettings, doc_ids: Sequence[str]
+) -> dict[str, dict[int, str | None]]:
+    """Map doc_id -> {cited page -> recorded image path} for document-sourced citations."""
+    if not doc_ids:
+        return {}
+    with get_connection("extract", settings=settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT c.doc_id, c.page_num, dp.image_path
+            FROM extract.citations AS c
+            LEFT JOIN extract.document_pages AS dp
+              ON dp.doc_id = c.doc_id AND dp.page_num = c.page_num
+            WHERE c.doc_id = ANY(%s)
+            """,
+            (list(doc_ids),),
+        ).fetchall()
+    pages: dict[str, dict[int, str | None]] = {}
+    for doc_id, page_num, image_path in rows:
+        pages.setdefault(str(doc_id).strip(), {})[int(page_num)] = (
+            None if image_path is None else str(image_path)
+        )
+    return pages
+
+
+def page_image_exists(
+    settings: ExtractSettings, doc_id: str, page_num: int, recorded: str | None = None
+) -> bool:
+    """True when the rendered PNG of a page is on disk where the report looks for it."""
+    candidates = [settings.artifacts_pages_dir() / page_image_name(doc_id, page_num)]
+    if recorded:
+        path = Path(recorded)
+        candidates.append(path if path.is_absolute() else settings.data_dir / path)
+    return any(candidate.is_file() for candidate in candidates)
+
+
+def _is_superseding(item: ReviewQueueItem) -> bool:
+    if item.reason_code in _SUPERSEDING_REASONS:
+        return True
+    return item.reason_code == ReasonCode.SCHEMA_INVALID and "onflicting" in item.reason_detail
+
+
+def _with_missing_required_items(
+    conn: psycopg.Connection[Any], outcome: DocumentExtractionOutcome
+) -> DocumentExtractionOutcome:
+    """Give every required field that ended with no value and no review row a review row.
+
+    A gap must be visible: otherwise a required field the model never answered would vanish,
+    and the stale-row cleanup below would even delete its older review row.
+    """
+    if outcome.provider_unavailable:
+        return outcome
+    try:
+        spec = get_doc_type(outcome.doc_type)
+    except UnknownDocTypeError:
+        return outcome
+    existing_verified, _ = _existing_paths(
+        conn, doc_id=outcome.doc_id, schema_version=outcome.schema_version
+    )
+    covered = (
+        existing_verified
+        | {v.field_path for v in outcome.verified_fields}
+        | {i.field_path for i in outcome.review_items}
+    )
+    extra = [
+        ReviewQueueItem(
+            doc_id=outcome.doc_id,
+            schema_version=outcome.schema_version,
+            field_path=field.field_path,
+            proposed_value=None,
+            proposed_citation=None,
+            reason_code=ReasonCode.NO_CITATION,
+            reason_detail=MISSING_REQUIRED_DETAIL,
+            priority=reason_priority(ReasonCode.NO_CITATION),
+        )
+        for field in spec.fields
+        if field.required and field.field_path not in covered
+    ]
+    if not extra:
+        return outcome
+    review_items = [*outcome.review_items, *extra]
+    return replace(
+        outcome,
+        review_items=review_items,
+        total_fields=len(outcome.verified_fields) + len(review_items),
+    )
+
+
+def _demote_superseded(
+    conn: psycopg.Connection[Any],
+    *,
+    doc_run_id: UUID,
+    outcome: DocumentExtractionOutcome,
+    review_items: Sequence[ReviewQueueItem],
+    verified_paths: Sequence[str],
+    force: bool,
+) -> list[str]:
+    """Move verified values this run explicitly rejected to review.
+
+    Eligible are values this run did not replace and that were verified under other guards
+    (or any of them with ``force``). Only guard verdicts count; see ``_SUPERSEDING_REASONS``.
+    """
+    rows = conn.execute(
+        "SELECT field_path, guard_version FROM extract.verified_extractions "
+        "WHERE doc_id = %s AND schema_version = %s AND provenance = 'document'",
+        (outcome.doc_id, outcome.schema_version),
+    ).fetchall()
+    replaced = set(verified_paths)
+    eligible = {
+        str(path)
+        for path, guard in rows
+        if str(path) not in replaced and (force or guard != GUARD_VERSION)
+    }
+    demoted_items = [i for i in review_items if i.field_path in eligible and _is_superseding(i)]
+    if not demoted_items:
+        return []
+    paths = [item.field_path for item in demoted_items]
+    conn.execute(
+        "DELETE FROM extract.verified_extractions "
+        "WHERE doc_id = %s AND schema_version = %s AND field_path = ANY(%s)",
+        (outcome.doc_id, outcome.schema_version, paths),
+    )
+    _upsert_review_queue(
+        conn, doc_run_id=doc_run_id, created_at=outcome.finished_at, review_items=demoted_items
+    )
+    return paths
 
 
 def persist_document_extraction(
@@ -625,12 +784,21 @@ def persist_document_extraction(
     *,
     run_id: UUID,
     outcome: DocumentExtractionOutcome,
-) -> None:
-    """Persist one document's pages, run stats, verified facts, citations, and review items."""
-    dedup_verified, dedup_review_items, total_fields, refused_count = _normalize_outcome_fields(
-        outcome
-    )
+    force: bool = False,
+    flag_missing_required: bool = False,
+) -> DocumentExtractionOutcome:
+    """Persist one document's pages, run stats, verified facts, citations, and review items.
+
+    With ``flag_missing_required`` a required field that ended with neither a value nor a
+    review row gains one, so the gap is visible. The outcome is returned as stored, so the
+    caller's counts match the database.
+    """
     with get_connection("extract", settings=settings) as conn:
+        if flag_missing_required:
+            outcome = _with_missing_required_items(conn, outcome)
+        dedup_verified, dedup_review_items, total_fields, refused_count = _normalize_outcome_fields(
+            outcome
+        )
         _upsert_document_pages(conn, outcome.pages)
         doc_run_id = _upsert_extraction_run(
             conn,
@@ -649,6 +817,14 @@ def persist_document_extraction(
             outcome=outcome,
             verified_fields=dedup_verified,
         )
+        _demote_superseded(
+            conn,
+            doc_run_id=doc_run_id,
+            outcome=outcome,
+            review_items=dedup_review_items,
+            verified_paths=verified_paths,
+            force=force,
+        )
         existing_verified, existing_queued = _existing_paths(
             conn, doc_id=outcome.doc_id, schema_version=outcome.schema_version
         )
@@ -659,20 +835,20 @@ def persist_document_extraction(
             _upsert_review_queue(
                 conn,
                 doc_run_id=doc_run_id,
-                outcome=outcome,
+                created_at=outcome.finished_at,
                 review_items=[i for i in dedup_review_items if i.field_path not in existing],
                 insert_only=True,
             )
             if not conn.autocommit:
                 conn.commit()
-            return
+            return outcome
         # A previously verified value stays authoritative: do not queue a contradicting review
         # row for a path whose verified fact this run did not replace.
         retained = existing_verified - set(verified_paths)
         review_paths = _upsert_review_queue(
             conn,
             doc_run_id=doc_run_id,
-            outcome=outcome,
+            created_at=outcome.finished_at,
             review_items=[i for i in dedup_review_items if i.field_path not in retained],
         )
         _reconcile_stale_rows(
@@ -681,6 +857,101 @@ def persist_document_extraction(
             schema_version=outcome.schema_version,
             review_paths=review_paths,
         )
+        if not conn.autocommit:
+            conn.commit()
+    return outcome
+
+
+@dataclass(slots=True)
+class StoredVerifiedValue:
+    """One document-sourced verified value with its citation, as stored."""
+
+    extraction_id: UUID
+    doc_run_id: UUID
+    doc_id: str
+    doc_type: str
+    schema_version: str
+    field_path: str
+    value_raw: str
+    value_normalized: Any
+    value_type: str
+    currency: str | None
+    page_num: int | None
+    token_ids: list[str]
+    source_quote: str | None
+
+
+def load_verified_for_revalidation(
+    settings: ExtractSettings,
+    *,
+    doc_ids: Sequence[str] = (),
+    doc_type: str | None = None,
+) -> dict[str, list[StoredVerifiedValue]]:
+    """Document-sourced verified values grouped by doc_id (metadata values have no citation)."""
+    query = """
+        SELECT ve.extraction_id, ve.doc_run_id, ve.doc_id, ve.doc_type, ve.schema_version,
+               ve.field_path, ve.value_raw, ve.value_normalized, ve.value_type, ve.currency,
+               c.page_num, c.token_ids, c.source_quote
+        FROM extract.verified_extractions AS ve
+        LEFT JOIN extract.citations AS c ON c.extraction_id = ve.extraction_id
+        WHERE ve.provenance = 'document'
+    """
+    params: list[Any] = []
+    if doc_ids:
+        query += " AND ve.doc_id = ANY(%s)"
+        params.append(list(doc_ids))
+    if doc_type is not None:
+        query += " AND ve.doc_type = %s"
+        params.append(doc_type)
+    query += " ORDER BY ve.doc_id, ve.field_path"
+    with get_connection("extract", settings=settings) as conn:
+        rows = conn.execute(query, params).fetchall()
+    grouped: dict[str, list[StoredVerifiedValue]] = {}
+    for row in rows:
+        doc_id = str(row[2]).strip()
+        grouped.setdefault(doc_id, []).append(
+            StoredVerifiedValue(
+                extraction_id=UUID(str(row[0])),
+                doc_run_id=UUID(str(row[1])),
+                doc_id=doc_id,
+                doc_type=str(row[3]),
+                schema_version=str(row[4]),
+                field_path=str(row[5]),
+                value_raw=str(row[6]),
+                value_normalized=row[7],
+                value_type=str(row[8]),
+                currency=None if row[9] is None else str(row[9]).strip(),
+                page_num=None if row[10] is None else int(row[10]),
+                token_ids=[] if row[11] is None else [str(t) for t in row[11]],
+                source_quote=None if row[12] is None else str(row[12]),
+            )
+        )
+    return grouped
+
+
+def apply_revalidation(
+    settings: ExtractSettings,
+    *,
+    kept: Sequence[StoredVerifiedValue],
+    demoted: Sequence[tuple[StoredVerifiedValue, ReviewQueueItem]],
+) -> None:
+    """Stamp surviving values with the current guard version; demote the rest to review."""
+    with get_connection("extract", settings=settings) as conn:
+        if kept:
+            conn.execute(
+                "UPDATE extract.verified_extractions SET guard_version = %s "
+                "WHERE extraction_id = ANY(%s)",
+                (GUARD_VERSION, [v.extraction_id for v in kept]),
+            )
+        now = datetime.now(UTC)
+        for value, item in demoted:
+            conn.execute(
+                "DELETE FROM extract.verified_extractions WHERE extraction_id = %s",
+                (value.extraction_id,),
+            )
+            _upsert_review_queue(
+                conn, doc_run_id=value.doc_run_id, created_at=now, review_items=[item]
+            )
         if not conn.autocommit:
             conn.commit()
 

@@ -204,6 +204,10 @@ class StoredDocumentRecord:
     ground_truth_path: str | None
     source_uri: str
     outcome: DocumentOutcome
+    cik: str | None = None
+    accession_number: str | None = None
+    form_type: str | None = None
+    filing_date: date | None = None
 
 
 @dataclass(slots=True)

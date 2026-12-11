@@ -3,7 +3,14 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
-from report.labels import METADATA_SOURCE_LABEL, reason_label, source_label, value_caption
+from report.labels import (
+    LINE_HIGHLIGHT_LABEL,
+    LINE_HIGHLIGHT_NOTE,
+    METADATA_SOURCE_LABEL,
+    reason_label,
+    source_label,
+    value_caption,
+)
 from report.models import SiteBenchmarkRow, SiteCitation, SiteDocument, SiteValue
 from report.site_data import SiteData
 
@@ -56,6 +63,7 @@ class RectView:
     y: str
     width: str
     height: str
+    css_class: str = ""
 
 
 def _coord(value: float) -> str:
@@ -70,6 +78,7 @@ def _rect_view(citation: SiteCitation) -> RectView:
         y=_coord(rect.y),
         width=_coord(rect.width),
         height=_coord(rect.height),
+        css_class="line" if citation.precision == "line" else "",
     )
 
 
@@ -108,7 +117,9 @@ def _doc_title(document: SiteDocument) -> str:
 def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
     by_value: dict[str, SiteValue] = {value.value_id: value for value in site.values}
     pages = {(doc.doc_id, page.page_num): page for doc in site.documents for page in doc.pages}
-    for citation in site.citations:
+    # Prefer a highlight that sits on the number itself for the front-page example.
+    ordered = sorted(site.citations, key=lambda c: c.precision != "token")
+    for citation in ordered:
         page = pages.get((citation.doc_id, citation.page_num))
         if page is None:
             continue
@@ -124,7 +135,8 @@ def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
                 value.value_raw,
                 value.currency,
                 value.value_normalized,
-            ),
+            )
+            + (f" ({LINE_HIGHLIGHT_LABEL})" if citation.precision == "line" else ""),
             "href": f"docs/{citation.doc_id}.html#{citation.value_id}",
         }
     return None
@@ -145,7 +157,17 @@ def render_site(site: SiteData, site_dir: Path) -> None:
     headline = [{"value": str(metrics.verified_values), "label": "verified values"}]
     if metrics.verified_values > 0:
         headline.append(
-            {"value": _percent(metrics.bbox_coverage), "label": "values with a highlighted source"}
+            {
+                "value": _percent(metrics.exact_highlight_rate),
+                "label": "of document values with an exact highlight on the number",
+            }
+        )
+    if metrics.line_highlights > 0:
+        headline.append(
+            {
+                "value": str(metrics.line_highlights),
+                "label": f"document values with a {LINE_HIGHLIGHT_LABEL} (the whole line)",
+            }
         )
     if metrics.metadata_values > 0:
         headline.append(
@@ -222,6 +244,12 @@ def render_site(site: SiteData, site_dir: Path) -> None:
                     if value.page_num is None
                     else str(value.page_num)
                 ),
+                "precision_note": (
+                    LINE_HIGHLIGHT_LABEL
+                    if value.value_id in citations_by_value
+                    and citations_by_value[value.value_id].precision == "line"
+                    else ""
+                ),
                 "source_detail": value.provenance_detail or "",
                 "linked": value.value_id in citations_by_value,
             }
@@ -233,6 +261,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
             "doc_id": document.doc_id,
             "pages": pages,
             "rows": rows,
+            "line_note": LINE_HIGHLIGHT_NOTE if any(r["precision_note"] for r in rows) else "",
         }
         (site_dir / "docs" / f"{document.doc_id}.html").write_text(
             env.get_template("document.html.j2").render(doc_context), encoding="utf-8"

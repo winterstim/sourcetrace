@@ -1,7 +1,11 @@
 from dataclasses import dataclass
 from urllib.parse import quote
 
-from report.models import ReportData
+from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
+
+from report.facts import is_cited
+from report.labels import reason_label, source_label
+from report.models import Fact, ReportData
 
 SHEET_NAMES = (
     "Executive_Summary",
@@ -33,12 +37,36 @@ class Sheet:
 
 def proof_url(base_url: str, doc_id: str, page_num: int | None, field_path: str) -> str:
     """Link that opens the highlighted source region on the published site."""
-    page = "" if page_num is None else str(page_num)
-    return f"{base_url}#doc={doc_id}&page={page}&field={quote(field_path, safe='')}"
+    page = "" if page_num is None else f"&page={page_num}"
+    return f"{base_url}#doc={doc_id}{page}&field={quote(field_path, safe='')}"
 
 
-def _last_row(rows: list[list[Cell]]) -> int:
-    return max(len(rows) + 1, 2)
+FACTS_HEADERS = (
+    "doc_id",
+    "doc_type",
+    "field_path",
+    "value_raw",
+    "currency",
+    "page_num",
+    "bbox_norm",
+    "proof_url",
+    "value_count",
+    "source",
+    "highlight",
+)
+
+
+def _column(sheet: str, header: str, headers: tuple[str, ...]) -> str:
+    """Whole-column reference such as ``Verified_Facts!I:I``; grows with the data."""
+    letter = get_column_letter(headers.index(header) + 1)
+    return f"{sheet}!{letter}:{letter}"
+
+
+def _highlight_label(fact: Fact) -> str:
+    """`exact` when the box sits on the value, `line` when it covers its whole line."""
+    if fact.from_metadata or not is_cited(fact):
+        return ""
+    return "exact" if fact.bbox_precision == "token" else "line"
 
 
 def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
@@ -60,24 +88,10 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
                 proof_url(site_base_url, fact.doc_id, fact.page_num, fact.field_path),
                 1 if first else 0,
                 "SEC EDGAR metadata" if fact.from_metadata else "document",
+                _highlight_label(fact),
             ]
         )
-    facts = Sheet(
-        "Verified_Facts",
-        (
-            "doc_id",
-            "doc_type",
-            "field_path",
-            "value_raw",
-            "currency",
-            "page_num",
-            "bbox_norm",
-            "proof_url",
-            "extraction_row",
-            "source",
-        ),
-        facts_rows,
-    )
+    facts = Sheet("Verified_Facts", FACTS_HEADERS, facts_rows)
     bench = Sheet(
         "Benchmark_Results",
         (
@@ -143,37 +157,50 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
     )
     review = Sheet(
         "Review_Queue",
-        ("source_service", "reason_code", "item_count"),
-        [[row.source_service, row.reason_code, row.item_count] for row in data.reviews],
+        ("source", "reason", "item_count"),
+        [
+            [source_label(row.source_service), reason_label(row.reason_code), row.item_count]
+            for row in data.reviews
+        ],
     )
-    f_last = _last_row(facts.rows)
-    b_last = _last_row(bench.rows)
-    r_last = _last_row(recon.rows)
-    q_last = _last_row(review.rows)
+    facts_col = {name: _column("Verified_Facts", name, FACTS_HEADERS) for name in FACTS_HEADERS}
+    # One definition for the site and the workbook: the share is over values read from a
+    # document. Values taken from SEC EDGAR metadata have no page and are counted apart.
+    from_document = f'{facts_col["source"]},"document"'
     summary = Sheet(
         "Executive_Summary",
         ("metric", "value"),
         [
-            ["Verified values", Formula(f"=SUM(Verified_Facts!I2:I{f_last})")],
+            ["Verified values", Formula(f"=SUM({facts_col['value_count']})")],
+            ["Values read from a document", Formula(f"=COUNTIFS({from_document})")],
             [
-                "Citations with a source page",
-                Formula(f'=COUNTIF(Verified_Facts!F2:F{f_last},">=1")'),
+                "Values with a source page",
+                Formula(f'=COUNTIFS({from_document},{facts_col["page_num"]},">=1")'),
             ],
             [
-                "Source coverage",
-                Formula(f"=IFERROR(B3/COUNTA(Verified_Facts!A2:A{f_last}),0)"),
+                "Values with an exact highlight",
+                Formula(f'=COUNTIFS({from_document},{facts_col["highlight"]},"exact")'),
             ],
-            ["Benchmark runs", Formula(f"=COUNTA(Benchmark_Results!A2:A{b_last})")],
+            [
+                "Values with a line-level highlight",
+                Formula(f'=COUNTIFS({from_document},{facts_col["highlight"]},"line")'),
+            ],
+            ["Source coverage", Formula("=IFERROR(B4/B3,0)")],
+            ["Exact highlight rate", Formula("=IFERROR(B5/B3,0)")],
+            ["Benchmark runs", Formula("=MAX(COUNTA(Benchmark_Results!A:A)-1,0)")],
             [
                 "Average benchmark accuracy",
-                Formula(f"=IFERROR(AVERAGE(Benchmark_Results!F2:F{b_last}),0)"),
+                Formula("=IFERROR(AVERAGE(Benchmark_Results!F:F),0)"),
             ],
-            ["Reconciliation batches", Formula(f"=COUNTA(Reconciliation_Audit!A2:A{r_last})")],
+            [
+                "Reconciliation batches",
+                Formula("=MAX(COUNTA(Reconciliation_Audit!A:A)-1,0)"),
+            ],
             [
                 "Batches with every row accounted for",
-                Formula(f'=COUNTIF(Reconciliation_Audit!H2:H{r_last},"PASS")'),
+                Formula('=COUNTIF(Reconciliation_Audit!H:H,"PASS")'),
             ],
-            ["Review queue backlog", Formula(f"=SUM(Review_Queue!C2:C{q_last})")],
+            ["Review queue backlog", Formula("=SUM(Review_Queue!C:C)")],
         ],
     )
     return [summary, facts, bench, recon, review]

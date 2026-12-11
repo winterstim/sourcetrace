@@ -236,6 +236,16 @@ def test_a_different_verified_value_replaces_the_old_one(
 # --- runner: skip unchanged docs, force, early stop ---------------------------------------
 
 
+def _pdf_bytes(text: str) -> bytes:
+    import pymupdf
+
+    pdf = pymupdf.open()
+    pdf.new_page().insert_text((72, 100), text)
+    data: bytes = pdf.tobytes()
+    pdf.close()
+    return data
+
+
 def _seed_docs_on_disk(
     settings: ExtractSettings,
     seed_docs: Callable[[list[DocumentInput]], None],
@@ -245,11 +255,12 @@ def _seed_docs_on_disk(
     root.mkdir(parents=True, exist_ok=True)
     docs = []
     for name in names:
+        raw = _pdf_bytes(f"Vendor {name} invoice")
         path = root / f"{name}.pdf"
-        path.write_bytes(b"%PDF-1.4\n" + name.encode())
+        path.write_bytes(raw)
         docs.append(
             DocumentInput(
-                doc_id=hashlib.sha256(name.encode()).hexdigest(),
+                doc_id=hashlib.sha256(raw).hexdigest(),
                 doc_type="synthetic_invoice",
                 mime_type="application/pdf",
                 file_path=path.resolve(),

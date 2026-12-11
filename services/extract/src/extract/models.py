@@ -224,6 +224,20 @@ class ExtractRunSummary:
     ocr_page_rate: float
     document_outcomes: list[DocumentExtractionOutcome] = field(default_factory=list)
     docs_skipped: int = 0
+    docs_rendered: int = 0
+
+
+@dataclass(slots=True)
+class RevalidationSummary:
+    """Result of re-running the deterministic verifier over stored verified values."""
+
+    docs_checked: int = 0
+    docs_failed: int = 0
+    values_checked: int = 0
+    values_kept: int = 0
+    values_demoted: int = 0
+    demoted_by_reason: dict[str, int] = field(default_factory=dict)
+    dry_run: bool = False
 
 
 @dataclass(slots=True)

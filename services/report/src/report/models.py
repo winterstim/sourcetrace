@@ -1,9 +1,17 @@
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 BBox = tuple[float, float, float, float]
+
+# How exactly a highlight sits on its value. "token": the box was measured on the page, so it
+# covers the value. "line": the page layout was synthesised from text lines (HTML filings),
+# so the box marks the line that holds the value, not the number itself.
+BBoxPrecision = Literal["token", "line"]
+
+PDF_MIME = "application/pdf"
 
 
 @dataclass(slots=True, frozen=True)
@@ -26,6 +34,13 @@ class Fact:
     verified_at: datetime
     provenance: str = "document"
     provenance_detail: str | None = None
+    mime_type: str | None = None
+    form_type: str | None = None
+
+    @property
+    def bbox_precision(self) -> BBoxPrecision:
+        """Only boxes measured on a real PDF page are token-precise; anything else is a line."""
+        return "token" if self.mime_type == PDF_MIME else "line"
 
     @property
     def from_metadata(self) -> bool:
@@ -167,6 +182,7 @@ class SiteCitation(BaseModel):
     rect: SiteRect
     match_method: str
     match_score: float | None
+    precision: BBoxPrecision = "token"
 
 
 class ReviewRowOut(BaseModel):
@@ -195,6 +211,9 @@ class SiteMetrics(BaseModel):
     citations: int
     metadata_values: int = 0
     bbox_coverage: float
+    exact_highlights: int = 0
+    line_highlights: int = 0
+    exact_highlight_rate: float = 1.0
     reconciliation_batches: int
     reconciliation_conserved: int
     reconciliation_pass_rate: float

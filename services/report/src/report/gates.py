@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 
 from report.facts import is_cited
 from report.images import page_asset_name
+from report.labels import LINE_HIGHLIGHT_LABEL
 from report.models import ReportData
 from report.site_data import PAGES_SUBDIR
 from report.tables import Cell, Formula, Sheet
@@ -155,6 +156,28 @@ def check_page_images(data: ReportData, site_dir: Path) -> list[GateFailure]:
         if not asset.is_file():
             failures.append(
                 GateFailure("bbox_coverage", f"missing page image for {fact.doc_id[:12]} p{key[1]}")
+            )
+    return failures
+
+
+def check_precision_labels(data: ReportData, site_dir: Path) -> list[GateFailure]:
+    """A line-level highlight must be labelled as such on its document page.
+
+    A box that covers a whole line must never read as an exact highlight on the number.
+    """
+    failures: list[GateFailure] = []
+    seen: set[str] = set()
+    for fact in data.facts:
+        if not is_cited(fact) or fact.bbox_precision != "line" or fact.doc_id in seen:
+            continue
+        seen.add(fact.doc_id)
+        page = site_dir / "docs" / f"{fact.doc_id}.html"
+        if not page.is_file() or LINE_HIGHLIGHT_LABEL not in page.read_text(encoding="utf-8"):
+            failures.append(
+                GateFailure(
+                    "bbox_precision",
+                    f"{fact.doc_id[:12]} has line-level boxes but its page does not say so",
+                )
             )
     return failures
 

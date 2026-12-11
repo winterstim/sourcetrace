@@ -7,6 +7,7 @@ from report.gates import (
     bundle_size,
     check_internal_links,
     check_page_images,
+    check_precision_labels,
     check_size,
     scan_site,
 )
@@ -31,6 +32,7 @@ def _gate(ctx: BuildContext) -> list[GateFailure]:
     ctx.bundle_bytes += bundle_size(site_dir)
     return [
         *check_page_images(ctx.data, site_dir),
+        *check_precision_labels(ctx.data, site_dir),
         *check_internal_links(site_dir),
         *scan_site(site_dir, ctx.policy),
         *check_size(bundle_size(site_dir), ctx.settings.max_bundle_bytes),

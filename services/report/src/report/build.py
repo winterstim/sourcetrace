@@ -70,6 +70,8 @@ def _set_metrics(run: RunContext, data: ReportData, bundle_bytes: int, started: 
     metrics = compute_metrics(data)
     run.set_metric("verified_extraction_count", metrics.verified_values)
     run.set_metric("citation_bbox_coverage", metrics.bbox_coverage)
+    run.set_metric("exact_highlight_count", metrics.exact_highlights)
+    run.set_metric("line_highlight_count", metrics.line_highlights)
     run.set_metric("reconciliation_pass_rate", metrics.reconciliation_pass_rate)
     run.set_metric("review_queue_backlog", metrics.review_backlog)
     run.set_metric("html_bundle_mb", round(bundle_bytes / (1024 * 1024), 3))
