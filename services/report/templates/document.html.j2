@@ -2,6 +2,7 @@
 {% block content %}
 <p><a href="{{ prefix }}index.html">Back to overview</a></p>
 <h1>{{ title }}</h1>
+{% if line_note %}<p class="note">{{ line_note }}</p>{% endif %}
 <div class="viewer">
   <div class="pages">
   {% for page in pages %}
@@ -10,7 +11,7 @@
         <img src="{{ prefix }}{{ page.image }}" width="{{ page.width }}" height="{{ page.height }}" alt="Page {{ page.num }}">
         <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
         {% for rect in page.rects %}
-          <rect id="{{ rect.id }}" x="{{ rect.x }}" y="{{ rect.y }}" width="{{ rect.width }}" height="{{ rect.height }}"/>
+          <rect id="{{ rect.id }}"{% if rect.css_class %} class="{{ rect.css_class }}"{% endif %} x="{{ rect.x }}" y="{{ rect.y }}" width="{{ rect.width }}" height="{{ rect.height }}"/>
         {% endfor %}
         </svg>
       </div>
@@ -26,7 +27,7 @@
         <td>{% if row.linked %}<a href="#{{ row.id }}">{{ row.field_path }}</a>{% else %}{{ row.field_path }}{% endif %}</td>
         <td>{{ row.value }}</td>
         <td>{{ row.currency }}</td>
-        <td{% if row.source_detail %} title="{{ row.source_detail }}"{% endif %}>{{ row.page }}</td>
+        <td{% if row.source_detail %} title="{{ row.source_detail }}"{% endif %}>{{ row.page }}{% if row.precision_note %} ({{ row.precision_note }}){% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>

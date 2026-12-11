@@ -14,12 +14,20 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       extract_outcome: ${{ steps.extract.outcome }}
+      extract_exit_code: ${{ steps.extract.outputs.exit_code }}
     steps:
+      # Only main publishes. A dispatch from another branch must fail loudly: a skipped job
+      # would show a green run that published nothing.
+      - name: Require the main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error title=Wrong branch::The daily pipeline publishes from main only; this run was started on ${GITHUB_REF}. Dispatch it from main."
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -74,7 +82,14 @@ jobs:
           MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
           MUSE_BASE_URL: https://api.meta.ai/v1
           MUSE_MODEL: ${{ vars.MUSE_MODEL }}
-        run: uv run python -m extract run --latest
+        # Exit codes: 0 all documents done, 1 run failed, 3 partial (documents failed or the
+        # provider became unavailable). Any non-zero code turns the extract-status job red.
+        run: |
+          set +e
+          uv run python -m extract run --latest
+          code=$?
+          echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
+          exit "${code}"
 
       - name: Warn that extraction failed
         if: steps.extract.outcome == 'failure'
@@ -132,7 +147,6 @@ jobs:
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -147,14 +161,21 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # Runs after the deploy. Extraction failures are tolerated above so the site still ships;
-  # this job makes the overall run fail so the failure is not hidden.
+  # this job makes the overall run fail so the failure is not hidden. Exit code 3 means some
+  # documents were not extracted (partial); any other non-zero code means the run failed.
   extract-status:
     needs: [build, publish]
     if: always() && needs.build.outputs.extract_outcome == 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      EXTRACT_EXIT_CODE: ${{ needs.build.outputs.extract_exit_code }}
     steps:
-      - name: Fail the run because extraction failed
+      - name: Fail the run because extraction did not finish
         run: |
-          echo "::error title=Extraction failed::The site was built from the last good data."
+          if [ "${EXTRACT_EXIT_CODE}" = "3" ]; then
+            echo "::error title=Extraction partial::Some documents failed or the provider became unavailable; the site was built from the last good data for them."
+          else
+            echo "::error title=Extraction failed::The site was built from the last good data."
+          fi
           exit 1

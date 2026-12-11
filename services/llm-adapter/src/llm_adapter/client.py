@@ -619,11 +619,23 @@ def _breaker_model(request: LLMRequest[Any], settings: LLMAdapterSettings) -> st
     return resolve_log_model(request, settings)
 
 
+def _counts_toward_breaker(exc: AdapterError) -> bool:
+    if isinstance(exc, ProviderUnavailableError | RateLimitError):
+        return True
+    if isinstance(exc, ProviderHTTPError):
+        return exc.retryable and (exc.status_code == 429 or exc.status_code >= 500)
+    return False
+
+
 def _note_breaker_failure(
     request: LLMRequest[Any], exc: AdapterError, settings: LLMAdapterSettings
 ) -> None:
-    """Count an exhausted retryable failure; a daily-quota error opens the breaker at once."""
-    if not (exc.retryable or isinstance(exc, ProviderUnavailableError)):
+    """Count an exhausted 429/5xx failure; a daily-quota error opens the breaker at once.
+
+    Timeouts are not counted: one heavy document can time out repeatedly while the provider is
+    healthy, and that must not stop the rest of the run.
+    """
+    if not _counts_toward_breaker(exc):
         return
     opened = record_failure(
         request.provider,

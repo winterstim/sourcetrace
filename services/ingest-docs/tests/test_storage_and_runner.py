@@ -1,6 +1,7 @@
 import hashlib
 import json
 import shutil
+from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
@@ -693,6 +694,44 @@ def test_edgar_manifest_carries_the_filing_record_on_first_run_and_dedup(
     )
     assert written["documents"][0]["cik"] == "0000320193"
     assert written["documents"][0]["filing_date"] == "2026-02-01"
+
+
+def test_manifest_takes_every_metadata_field_from_the_stored_row(
+    clean_ingest_env: IngestDocsSettings,
+) -> None:
+    html = b"<html><body>Same bytes under two filing records</body></html>"
+    base = SourceItem(
+        doc_type="sec_filing",
+        mime_type="text/html",
+        raw_bytes=html,
+        source_uri="https://www.sec.gov/Archives/edgar/data/1/a.htm",
+        filename="a.htm",
+        relative_dir="edgar/0000000001/0000000001-26-000001",
+        cik="0000000001",
+        accession_number="0000000001-26-000001",
+        form_type="10-K",
+        filing_date=date(2026, 2, 1),
+    )
+    other = base.model_copy(
+        update={
+            "cik": "0000000002",
+            "accession_number": "0000000002-26-000009",
+            "form_type": "10-Q",
+            "filing_date": date(2026, 5, 5),
+        }
+    )
+    run_ingest(
+        "synthetic", seed=1, synthetic_count=0, settings=clean_ingest_env, extra_items=(base,)
+    )
+    second = run_ingest(
+        "synthetic", seed=1, synthetic_count=0, settings=clean_ingest_env, extra_items=(other,)
+    )
+    assert second.docs_skipped_duplicate == 1
+    (doc,) = second.manifest.documents
+    assert doc.cik == "0000000001"
+    assert doc.accession_number == "0000000001-26-000001"
+    assert doc.form_type == "10-K"
+    assert doc.filing_date == date(2026, 2, 1)
 
 
 def test_integration_unhandled_exception_finalizes_ingest_runs_failed(

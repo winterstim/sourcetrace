@@ -18,6 +18,7 @@ from llm_adapter import (
     LLMRequest,
     Message,
     ProviderHTTPError,
+    ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitError,
     SchemaValidationError,
@@ -29,7 +30,7 @@ from llm_adapter import (
 from llm_adapter import call_log as call_log_mod
 from llm_adapter import client as client_mod
 from llm_adapter import drivers as drivers_mod
-from llm_adapter.breaker import check_breaker
+from llm_adapter.breaker import check_breaker, reset_failure_streaks
 from llm_adapter.call_log import CallLogRecord
 from llm_adapter.drivers import RawProviderResult
 
@@ -207,6 +208,48 @@ def test_non_retryable_and_successful_calls_do_not_trip_the_breaker(
         with pytest.raises(ProviderHTTPError):
             call_structured(_request(), settings=_settings())
     check_breaker("meta_muse", "muse-test")
+
+
+def test_timeouts_do_not_trip_the_breaker(
+    monkeypatch: pytest.MonkeyPatch, clock: _FakeClock
+) -> None:
+    calls = _script(monkeypatch, [ProviderTimeoutError("slow document")])
+    for _ in range(6):
+        with pytest.raises(ProviderTimeoutError):
+            call_structured(_request(), settings=_settings())
+    check_breaker("meta_muse", "muse-test")
+    assert len(calls) == 6
+
+
+def test_rate_limits_count_toward_the_breaker(
+    monkeypatch: pytest.MonkeyPatch, clock: _FakeClock
+) -> None:
+    calls = _script(monkeypatch, [RateLimitError("429")])
+    for _ in range(3):
+        with pytest.raises(RateLimitError):
+            call_structured(_request(), settings=_settings())
+    with pytest.raises(ProviderUnavailableError):
+        call_structured(_request(), settings=_settings())
+    assert len(calls) == 3
+
+
+def test_failure_streak_resets_at_a_document_boundary_but_open_breakers_stay_open(
+    monkeypatch: pytest.MonkeyPatch, clock: _FakeClock
+) -> None:
+    _script(monkeypatch, [ProviderHTTPError("boom", status_code=503, retryable=True)])
+    for _ in range(2):
+        with pytest.raises(ProviderHTTPError):
+            call_structured(_request(), settings=_settings())
+    reset_failure_streaks()
+    with pytest.raises(ProviderHTTPError):  # streak restarted: this is failure 1, not 3
+        call_structured(_request(), settings=_settings())
+    check_breaker("meta_muse", "muse-test")
+    for _ in range(2):
+        with pytest.raises(ProviderHTTPError):
+            call_structured(_request(), settings=_settings())
+    reset_failure_streaks()
+    with pytest.raises(ProviderUnavailableError):
+        check_breaker("meta_muse", "muse-test")
 
 
 def test_gemini_per_day_quota_is_non_retryable_and_opens_breaker(

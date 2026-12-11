@@ -31,8 +31,11 @@ from core_verify.tokens import (
 )
 from core_verify.verifier import verify_extraction, verify_extraction_with_scale_guard
 
+GUARD_VERSION = "2026.12.11-3"
+
 __all__ = [
     "DEFAULT_HTML_PAGE_MAX_CHARS",
+    "GUARD_VERSION",
     "BBoxNorm",
     "DocumentParseError",
     "FieldCandidate",

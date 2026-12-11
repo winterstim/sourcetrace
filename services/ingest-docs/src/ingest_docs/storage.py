@@ -218,7 +218,8 @@ def _find_existing_document(
     row = conn.execute(
         """
         SELECT doc_id, doc_type, mime_type, file_path, byte_size,
-               page_count, locale_hint, ground_truth_path, source_uri
+               page_count, locale_hint, ground_truth_path, source_uri,
+               cik, accession_number, form_type, filing_date
         FROM ingest_docs.documents
         WHERE doc_id = %s
         """,
@@ -228,7 +229,8 @@ def _find_existing_document(
         row = conn.execute(
             """
             SELECT doc_id, doc_type, mime_type, file_path, byte_size,
-                   page_count, locale_hint, ground_truth_path, source_uri
+                   page_count, locale_hint, ground_truth_path, source_uri,
+                   cik, accession_number, form_type, filing_date
             FROM ingest_docs.documents
             WHERE doc_type = %s AND accession_number = %s AND source_uri = %s
             """,
@@ -247,6 +249,10 @@ def _find_existing_document(
         ground_truth_path=str(row[7]) if row[7] is not None else None,
         source_uri=str(row[8]),
         outcome="deduplicated",
+        cik=None if row[9] is None else str(row[9]),
+        accession_number=None if row[10] is None else str(row[10]),
+        form_type=None if row[11] is None else str(row[11]),
+        filing_date=row[12],
     )
 
 
@@ -348,6 +354,10 @@ def store_and_persist_document(
                 ground_truth_path=rel_truth_path,
                 source_uri=item.source_uri,
                 outcome="inserted",
+                cik=item.cik,
+                accession_number=item.accession_number,
+                form_type=item.form_type,
+                filing_date=item.filing_date,
             )
         else:
             existing_after_conflict = _find_existing_document(conn, item, doc_id)

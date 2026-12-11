@@ -734,11 +734,16 @@ def test_run_extract_continues_after_database_error_on_one_document(
         return _sample_outcome(doc.doc_id, verified=[_verified_vendor()], rejected=[])
 
     def fake_persist(
-        settings: ExtractSettings, *, run_id: object, outcome: DocumentExtractionOutcome
-    ) -> None:
+        settings: ExtractSettings,
+        *,
+        run_id: object,
+        outcome: DocumentExtractionOutcome,
+        **_: object,
+    ) -> DocumentExtractionOutcome:
         if outcome.doc_id == docs[0].doc_id:
             raise psycopg.OperationalError("connection lost")
         persisted.append(outcome.doc_id)
+        return outcome
 
     monkeypatch.setattr("extract.runner.extract_document", fake_extract)
     monkeypatch.setattr("extract.runner.persist_document_extraction", fake_persist)
@@ -821,7 +826,7 @@ def test_run_extract_manifest_with_out_of_root_path_fails_only_that_document(
         return _sample_outcome(doc.doc_id, verified=[], rejected=[])
 
     monkeypatch.setattr("extract.runner.extract_document", fake_extract)
-    monkeypatch.setattr("extract.runner.persist_document_extraction", lambda *a, **k: None)
+    monkeypatch.setattr("extract.runner.persist_document_extraction", lambda *a, **k: k["outcome"])
 
     summary = run_extract(manifest_path=manifest, settings=clean_extract_env)
     assert summary.docs_attempted == 2

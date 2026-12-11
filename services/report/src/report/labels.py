@@ -21,6 +21,11 @@ SOURCE_LABELS = {
     "extract": "Document extraction",
     "clean_reconcile": "Ledger cleaning",
 }
+LINE_HIGHLIGHT_LABEL = "line-level highlight"
+LINE_HIGHLIGHT_NOTE = (
+    "Values marked as a line-level highlight are located to the line that contains them; "
+    "the box covers the whole line, not the number alone."
+)
 REASON_LABELS = {
     "NO_CITATION": "The model gave no location on the page",
     "TOKEN_MISMATCH": "The cited words were not found where the model said",
@@ -70,9 +75,15 @@ def _first_value(facts: Sequence[Fact], paths: tuple[str, ...]) -> tuple[str, st
     return None
 
 
-def document_title(doc_type: str, doc_id: str, facts: Sequence[Fact]) -> str:
-    """Company name plus form and period when known, else the form label and a short id."""
-    form = humanize(doc_type)
+def document_title(
+    doc_type: str, doc_id: str, facts: Sequence[Fact], *, form_type: str | None = None
+) -> str:
+    """Company name plus form and period when known, else the form label and a short id.
+
+    ``form_type`` is the filing form recorded at ingest (10-K, 10-Q); it replaces the generic
+    document-type label so two filings of one company can be told apart.
+    """
+    form = (form_type or "").strip() or humanize(doc_type)
     company = _first_value(facts, _COMPANY_FIELDS)
     period = _first_value(facts, _PERIOD_FIELDS)
     if company is None:

@@ -1,6 +1,6 @@
 """Circuit breaker keyed by (provider, model).
 
-After ``threshold`` consecutive calls that ended in an exhausted retryable failure, the
+After ``threshold`` consecutive calls that ended in an exhausted 429, 5xx or quota failure, the
 breaker opens for ``cooldown_s``. While open, calls fail immediately with the non-retryable
 ``ProviderUnavailableError`` instead of burning more retries. A success closes it.
 """
@@ -27,6 +27,17 @@ def reset_breakers() -> None:
     """Forget all breaker state (tests and fresh runs)."""
     with _lock:
         _states.clear()
+
+
+def reset_failure_streaks() -> None:
+    """Forget failure streaks of closed breakers; breakers that are open stay open.
+
+    Called at a document boundary so a bad stretch inside one document does not carry over
+    into the next one.
+    """
+    with _lock:
+        for key in [k for k, state in _states.items() if state.open_until is None]:
+            del _states[key]
 
 
 def check_breaker(provider: str, model: str) -> None:

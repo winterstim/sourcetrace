@@ -6,10 +6,33 @@ from pathlib import Path
 from typing import get_args
 
 from extract.doc_types import get_doc_type, list_doc_types
-from extract.runner import get_extract_status, run_extract, verify_candidates_file
+from extract.models import ExtractRunSummary
+from extract.runner import (
+    get_extract_status,
+    revalidate_verified,
+    run_extract,
+    verify_candidates_file,
+)
 from llm_adapter.config import ProviderName
 
 _PROVIDER_CHOICES = tuple(get_args(ProviderName))
+
+EXIT_FAILED = 1
+EXIT_PARTIAL = 3
+
+
+def run_exit_code(summary: ExtractRunSummary) -> int:
+    """0 when every document finished, 1 when the run failed, 3 when some did not finish.
+
+    Exit 3 means documents failed or the provider became unavailable: the run produced
+    something, but not everything, and the caller must not treat it as green.
+    """
+    if summary.status == "failed":
+        return EXIT_FAILED
+    unavailable = any(outcome.provider_unavailable for outcome in summary.document_outcomes)
+    if summary.docs_failed > 0 or unavailable:
+        return EXIT_PARTIAL
+    return 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -83,6 +106,28 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional locale hint (for example en_US or en_GB)",
     )
 
+    revalidate_parser = subparsers.add_parser(
+        "revalidate",
+        help=(
+            "Re-check stored verified values against the current guards without any model "
+            "call; values that fail move to review"
+        ),
+    )
+    revalidate_parser.add_argument(
+        "--doc-id",
+        dest="doc_ids",
+        action="append",
+        default=[],
+        help="Only this 64-hex doc_id (repeatable)",
+    )
+    revalidate_parser.add_argument("--doc-type", default=None, help="Only this document type")
+    revalidate_parser.add_argument(
+        "--limit", type=int, default=None, help="Maximum number of documents to check"
+    )
+    revalidate_parser.add_argument(
+        "--dry-run", action="store_true", help="Report what would be demoted; write nothing"
+    )
+
     subparsers.add_parser("status", help="Show extraction counts and pending review summary")
     subparsers.add_parser("doc-types", help="List registered document type schemas")
     return parser
@@ -126,7 +171,30 @@ def main(argv: Sequence[str] | None = None) -> int:
             "ocr_page_rate": summary.ocr_page_rate,
         }
         print(json.dumps(payload, indent=2))
-        return 1 if summary.status == "failed" else 0
+        return run_exit_code(summary)
+
+    if args.command == "revalidate":
+        result = revalidate_verified(
+            doc_ids=args.doc_ids,
+            doc_type=args.doc_type,
+            limit=args.limit,
+            dry_run=args.dry_run,
+        )
+        print(
+            json.dumps(
+                {
+                    "docs_checked": result.docs_checked,
+                    "docs_failed": result.docs_failed,
+                    "values_checked": result.values_checked,
+                    "values_kept": result.values_kept,
+                    "values_demoted": result.values_demoted,
+                    "demoted_by_reason": result.demoted_by_reason,
+                    "dry_run": result.dry_run,
+                },
+                indent=2,
+            )
+        )
+        return EXIT_PARTIAL if result.docs_failed > 0 else 0
 
     if args.command == "verify":
         report = verify_candidates_file(
