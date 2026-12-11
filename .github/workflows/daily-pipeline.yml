@@ -1,9 +1,9 @@
 name: Daily pipeline
 
+# Manual runs only. The cron schedule is off because hosted minutes are limited; to bring it
+# back, add `schedule: [{cron: "17 5 * * *"}]` under `on:`.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "17 5 * * *"
 
 permissions:
   contents: read
@@ -16,6 +16,9 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      extract_outcome: ${{ steps.extract.outcome }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,30 +56,43 @@ jobs:
           COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
         run: uv run python -m registry_sync sync --source all
 
+      # Extraction may fail (quota, provider outage). The report below then builds from the last
+      # good data already in the database, and the final `extract-status` job turns the run red
+      # after the site is deployed.
       - name: Extract and verify values
+        id: extract
+        continue-on-error: true
+        timeout-minutes: 30
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'google' }}
+          EXTRACT_MODEL: ${{ vars.EXTRACT_MODEL || 'gemini-3.1-flash-lite' }}
+          EXTRACT_REQUESTS_PER_MINUTE: "9"
+          EXTRACT_RETRY_MAX_TOTAL_WAIT_S: "300"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
+          MUSE_BASE_URL: https://api.meta.ai/v1
+          MUSE_MODEL: ${{ vars.MUSE_MODEL }}
         run: uv run python -m extract run --latest
+
+      - name: Warn that extraction failed
+        if: steps.extract.outcome == 'failure'
+        run: echo "::warning title=Extraction failed::The report is built from the last good data in the database."
 
       - name: Clean and reconcile the sample ledger
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: uv run python -m clean_reconcile run --input fixtures/messy_ledger/sample.csv --format csv
 
-      - name: Build the report
+      - name: Build the site and workbook
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           SITE_BASE_URL: ${{ vars.SITE_BASE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
-        run: uv run python -m report build --target all
+        run: uv run python -m report build --target all --skip-sheets
 
       - name: Upload site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -90,6 +106,26 @@ jobs:
           path: dist/portfolio_report.xlsx
           if-no-files-found: error
 
+      # The Google Sheet cannot be rolled back, so it is written only after the site and
+      # workbook passed every gate and were uploaded. It still runs before the Pages deploy job
+      # (a separate job), so the Sheet can briefly link to a site that is not live yet. A Sheets
+      # failure is a warning and never blocks the deploy.
+      - name: Publish the Google Sheet
+        id: sheet
+        continue-on-error: true
+        env:
+          ENV: prod
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          SITE_BASE_URL: ${{ vars.SITE_BASE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+        run: uv run python -m report build --target sheets
+
+      - name: Warn that the Google Sheet was not updated
+        if: steps.sheet.outcome == 'failure'
+        run: echo "::warning title=Google Sheet not updated::The site and workbook were published; the Sheet sync failed."
+
       - name: Prune uv cache
         if: always()
         run: uv cache prune --ci
@@ -98,6 +134,7 @@ jobs:
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
@@ -108,3 +145,16 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Runs after the deploy. Extraction failures are tolerated above so the site still ships;
+  # this job makes the overall run fail so the failure is not hidden.
+  extract-status:
+    needs: [build, publish]
+    if: always() && needs.build.outputs.extract_outcome == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail the run because extraction failed
+        run: |
+          echo "::error title=Extraction failed::The site was built from the last good data."
+          exit 1

@@ -3,6 +3,7 @@ import json
 import sys
 from collections.abc import Sequence
 
+import gspread
 import psycopg
 
 from report.build import build_report
@@ -42,6 +43,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         failures = [{"gate": f.gate, "detail": f.detail} for f in exc.failures]
         print(
             json.dumps({"status": "failed", "gate_failures": failures}, indent=2), file=sys.stderr
+        )
+        return 1
+    except gspread.exceptions.APIError as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        print(
+            json.dumps(
+                {
+                    "status": "failed",
+                    "error": "GoogleSheetsApiError",
+                    "detail": "Google Sheets rejected the request"
+                    + (f" (HTTP {status})" if status else ""),
+                }
+            ),
+            file=sys.stderr,
         )
         return 1
     except (SheetsConfigError, psycopg.Error, OSError) as exc:

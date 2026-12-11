@@ -73,9 +73,21 @@ class GateError(RuntimeError):
         super().__init__(f"{len(failures)} publish gate failure(s): {summary}")
 
 
-def check_data(data: ReportData) -> list[GateFailure]:
+def check_data(data: ReportData, *, min_verified_values: int = 1) -> list[GateFailure]:
     """Gates that depend only on database content."""
     failures: list[GateFailure] = []
+    documents = len({fact.doc_id for fact in data.facts})
+    verified = len({fact.extraction_id for fact in data.facts})
+    if documents < 1 and min_verified_values > 0:
+        failures.append(GateFailure("empty_site", "no document has a verified value to publish"))
+    elif verified < min_verified_values:
+        failures.append(
+            GateFailure(
+                "empty_site",
+                f"{verified} verified value(s) is below the required minimum of "
+                f"{min_verified_values}",
+            )
+        )
     for fact in data.facts:
         if fact.citation_id is None or fact.match_method is None:
             failures.append(

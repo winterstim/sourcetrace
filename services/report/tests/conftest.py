@@ -273,13 +273,18 @@ class Seeder:
                 )
         return batch_id
 
-    def bench_run(self, runner: str = "claude", accuracies: tuple[float, ...] = (1.0, 0.5)) -> None:
+    def bench_run(
+        self,
+        runner: str = "claude",
+        accuracies: tuple[float, ...] = (1.0, 0.5),
+        run_status: str = "completed",
+    ) -> None:
         run_id = uuid4()
         self._exec(
             "INSERT INTO mcp_bench.bench_runs (run_id, run_key, golden_set_id, runner_name, "
             "client_version, model_id, billing_mode, status, config_hash) "
-            "VALUES (%s, %s, 'golden', %s, '1.0.0', 'model-x', 'subscription', 'completed', 'c')",
-            (run_id, str(run_id), runner),
+            "VALUES (%s, %s, 'golden', %s, '1.0.0', 'model-x', 'subscription', %s, 'c')",
+            (run_id, str(run_id), runner, run_status),
         )
         for index, accuracy in enumerate(accuracies):
             status = (
