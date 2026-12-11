@@ -121,8 +121,13 @@ def test_workbook_and_site_use_one_coverage_definition(
     assert cited / len(document_rows) == metrics.bbox_coverage
     assert round(exact / len(document_rows), 6) == metrics.exact_highlight_rate
 
-    labels = {row[0]: row[1].text for row in summary.rows}  # type: ignore[union-attr]
-    assert labels["Source coverage"] == "=IFERROR(B4/B3,0)"
+    labels = {row[0]: row[2].text for row in summary.rows}  # type: ignore[union-attr]
+    static = {row[0]: row[1] for row in summary.rows}
+    assert static["Values with an exact highlight"] == metrics.exact_highlights
+    assert static["Values with a line-level highlight"] == metrics.line_highlights
+    assert static["Source coverage"] == metrics.bbox_coverage
+    assert static["Exact highlight rate"] == metrics.exact_highlight_rate
+    assert labels["Source coverage"] == "=IFERROR(C4/C3,0)"
     assert labels["Values read from a document"] == '=COUNTIFS(Verified_Facts!J:J,"document")'
     path = tmp_path / "r.xlsx"
     write_workbook(sheets, path)

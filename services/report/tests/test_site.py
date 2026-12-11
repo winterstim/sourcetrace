@@ -92,7 +92,7 @@ def test_html_escapes_values(report_settings: ReportSettings, seed: Seeder) -> N
 
 def test_proof_link_script_matches_anchor_scheme() -> None:
     script = (TEMPLATES_DIR / "proof-link.js").read_text()
-    assert ".html#f-" in script and "docs/" in script
+    assert ".html#" in script and "f-" in script and "docs/" in script
 
 
 def test_duplicate_field_paths_get_unique_anchors() -> None:

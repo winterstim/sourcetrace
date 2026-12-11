@@ -7,10 +7,11 @@
     <li><strong>{{ item.value }}</strong> <span>{{ item.label }}</span></li>
   {% endfor %}
   </ul>
+  {% if as_of %}<p class="asof">Data as of {{ as_of }}</p>{% endif %}
   {% if hero %}
   <figure class="page hero">
     <a href="{{ hero.href }}">
-      <img src="{{ hero.image }}" width="{{ hero.width }}" height="{{ hero.height }}" alt="Source page">
+      <img src="{{ hero.image }}" width="{{ hero.width }}" height="{{ hero.height }}" alt="{{ hero.alt }}">
       <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
         <rect class="hit" x="{{ hero.rect.x }}" y="{{ hero.rect.y }}" width="{{ hero.rect.width }}" height="{{ hero.rect.height }}"/>
       </svg>

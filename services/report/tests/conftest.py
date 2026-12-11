@@ -173,20 +173,23 @@ class Seeder:
         page: int = 1,
         bbox: tuple[float, float, float, float] = (0.1, 0.1, 0.4, 0.2),
         cited: bool = True,
+        normalized: object = None,
+        currency: str | None = None,
     ) -> UUID:
         extraction_id = uuid4()
         self._exec(
             "INSERT INTO extract.verified_extractions (extraction_id, doc_run_id, doc_id, "
             "doc_type, schema_version, field_path, value_raw, value_normalized, value_type, "
             "currency) "
-            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', NULL)",
+            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', %s)",
             (
                 extraction_id,
                 self.doc_runs[doc_id],
                 doc_id,
                 field_path,
                 value_raw,
-                json.dumps(value_raw),
+                json.dumps(value_raw if normalized is None else normalized),
+                currency,
             ),
         )
         if cited:

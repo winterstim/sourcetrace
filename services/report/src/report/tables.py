@@ -1,10 +1,11 @@
 from dataclasses import dataclass
+from decimal import Decimal
 from urllib.parse import quote
 
 from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 
 from report.facts import is_cited
-from report.labels import reason_label, source_label
+from report.labels import human_value, humanize, reason_label, source_label
 from report.models import Fact, ReportData
 
 SHEET_NAMES = (
@@ -53,7 +54,18 @@ FACTS_HEADERS = (
     "value_count",
     "source",
     "highlight",
+    "field_label",
+    "value_display",
+    "value_reported",
+    "value_number",
+    "table_scale",
 )
+
+
+def _number(amount: Decimal | None) -> int | float | None:
+    if amount is None:
+        return None
+    return int(amount) if amount == amount.to_integral_value() else float(amount)
 
 
 def _column(sheet: str, header: str, headers: tuple[str, ...]) -> str:
@@ -76,6 +88,7 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
     for fact in data.facts:
         first = fact.extraction_id not in seen_extractions
         seen_extractions.add(fact.extraction_id)
+        human = human_value(fact.value_raw, fact.currency, fact.value_normalized)
         facts_rows.append(
             [
                 fact.doc_id,
@@ -89,6 +102,11 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
                 1 if first else 0,
                 "SEC EDGAR metadata" if fact.from_metadata else "document",
                 _highlight_label(fact),
+                humanize(fact.field_path),
+                human.display,
+                human.reported,
+                _number(human.amount),
+                human.scale,
             ]
         )
     facts = Sheet("Verified_Facts", FACTS_HEADERS, facts_rows)
@@ -137,6 +155,7 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
                 Formula(f'=IF(C{line}=D{line}+E{line},"PASS","FAIL")'),
                 row.registry_sync_status,
                 row.registry_synced_at,
+                "PASS" if row.source_rows == row.loaded_rows + row.quarantined_rows else "FAIL",
             ]
         )
     recon = Sheet(
@@ -152,6 +171,7 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
             "conservation_proof",
             "registry_sync_status",
             "registry_synced_at",
+            "conservation_result",
         ),
         recon_rows,
     )
@@ -167,40 +187,81 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
     # One definition for the site and the workbook: the share is over values read from a
     # document. Values taken from SEC EDGAR metadata have no page and are counted apart.
     from_document = f'{facts_col["source"]},"document"'
+    source_i = FACTS_HEADERS.index("source")
+    page_i = FACTS_HEADERS.index("page_num")
+    highlight_i = FACTS_HEADERS.index("highlight")
+    document_rows = [row for row in facts_rows if row[source_i] == "document"]
+    n_values = sum(1 for row in facts_rows if row[FACTS_HEADERS.index("value_count")] == 1)
+    n_document = len(document_rows)
+    pages = [row[page_i] for row in document_rows]
+    n_paged = sum(1 for page in pages if isinstance(page, int) and page >= 1)
+    n_exact = sum(1 for row in document_rows if row[highlight_i] == "exact")
+    n_line = sum(1 for row in document_rows if row[highlight_i] == "line")
+    accuracies = [row.avg_accuracy for row in data.bench if row.avg_accuracy is not None]
+    n_passed = sum(1 for row in recon_rows if row[-1] == "PASS")
+    # Column B holds the computed value so viewers that do not recalculate (pandas, Quick Look,
+    # GitHub preview) still show numbers; column C keeps the live formula for Excel and Sheets.
+    summary_rows: list[tuple[str, Cell, Formula]] = [
+        ("Verified values", n_values, Formula(f"=SUM({facts_col['value_count']})")),
+        (
+            "Values read from a document",
+            n_document,
+            Formula(f"=COUNTIFS({from_document})"),
+        ),
+        (
+            "Values with a source page",
+            n_paged,
+            Formula(f'=COUNTIFS({from_document},{facts_col["page_num"]},">=1")'),
+        ),
+        (
+            "Values with an exact highlight",
+            n_exact,
+            Formula(f'=COUNTIFS({from_document},{facts_col["highlight"]},"exact")'),
+        ),
+        (
+            "Values with a line-level highlight",
+            n_line,
+            Formula(f'=COUNTIFS({from_document},{facts_col["highlight"]},"line")'),
+        ),
+        (
+            "Source coverage",
+            round(n_paged / n_document, 6) if n_document else 0,
+            Formula("=IFERROR(C4/C3,0)"),
+        ),
+        (
+            "Exact highlight rate",
+            round(n_exact / n_document, 6) if n_document else 0,
+            Formula("=IFERROR(C5/C3,0)"),
+        ),
+        (
+            "Benchmark runs",
+            len(data.bench),
+            Formula("=MAX(COUNTA(Benchmark_Results!A:A)-1,0)"),
+        ),
+        (
+            "Average benchmark accuracy",
+            round(sum(accuracies) / len(accuracies), 6) if accuracies else "n/a",
+            Formula('=IFERROR(AVERAGE(Benchmark_Results!F:F),"n/a")'),
+        ),
+        (
+            "Reconciliation batches",
+            len(data.recon),
+            Formula("=MAX(COUNTA(Reconciliation_Audit!A:A)-1,0)"),
+        ),
+        (
+            "Batches with every row accounted for",
+            n_passed,
+            Formula('=COUNTIF(Reconciliation_Audit!H:H,"PASS")'),
+        ),
+        (
+            "Review queue backlog",
+            sum(row.item_count for row in data.reviews),
+            Formula("=SUM(Review_Queue!C:C)"),
+        ),
+    ]
     summary = Sheet(
         "Executive_Summary",
-        ("metric", "value"),
-        [
-            ["Verified values", Formula(f"=SUM({facts_col['value_count']})")],
-            ["Values read from a document", Formula(f"=COUNTIFS({from_document})")],
-            [
-                "Values with a source page",
-                Formula(f'=COUNTIFS({from_document},{facts_col["page_num"]},">=1")'),
-            ],
-            [
-                "Values with an exact highlight",
-                Formula(f'=COUNTIFS({from_document},{facts_col["highlight"]},"exact")'),
-            ],
-            [
-                "Values with a line-level highlight",
-                Formula(f'=COUNTIFS({from_document},{facts_col["highlight"]},"line")'),
-            ],
-            ["Source coverage", Formula("=IFERROR(B4/B3,0)")],
-            ["Exact highlight rate", Formula("=IFERROR(B5/B3,0)")],
-            ["Benchmark runs", Formula("=MAX(COUNTA(Benchmark_Results!A:A)-1,0)")],
-            [
-                "Average benchmark accuracy",
-                Formula("=IFERROR(AVERAGE(Benchmark_Results!F:F),0)"),
-            ],
-            [
-                "Reconciliation batches",
-                Formula("=MAX(COUNTA(Reconciliation_Audit!A:A)-1,0)"),
-            ],
-            [
-                "Batches with every row accounted for",
-                Formula('=COUNTIF(Reconciliation_Audit!H:H,"PASS")'),
-            ],
-            ["Review queue backlog", Formula("=SUM(Review_Queue!C:C)")],
-        ],
+        ("metric", "value", "live_formula"),
+        [[metric, value, formula] for metric, value, formula in summary_rows],
     )
     return [summary, facts, bench, recon, review]

@@ -8,7 +8,7 @@
   {% for page in pages %}
     <figure class="page" id="page-{{ page.num }}">
       <div class="frame">
-        <img src="{{ prefix }}{{ page.image }}" width="{{ page.width }}" height="{{ page.height }}" alt="Page {{ page.num }}">
+        <img src="{{ prefix }}{{ page.image }}" width="{{ page.width }}" height="{{ page.height }}" alt="{{ page.alt }}">
         <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
         {% for rect in page.rects %}
           <rect id="{{ rect.id }}"{% if rect.css_class %} class="{{ rect.css_class }}"{% endif %} x="{{ rect.x }}" y="{{ rect.y }}" width="{{ rect.width }}" height="{{ rect.height }}"/>
@@ -19,18 +19,20 @@
     </figure>
   {% endfor %}
   </div>
-  <table class="values">
-    <thead><tr><th>Field</th><th>Value</th><th>Currency</th><th>Page</th></tr></thead>
+  <div class="values">
+  <table>
+    <thead><tr><th>Field</th><th>Value</th><th>As printed</th><th>Page</th></tr></thead>
     <tbody>
     {% for row in rows %}
-      <tr>
-        <td>{% if row.linked %}<a href="#{{ row.id }}">{{ row.field_path }}</a>{% else %}{{ row.field_path }}{% endif %}</td>
+      <tr{% if row.anchor %} id="{{ row.id }}"{% endif %}>
+        <td>{% if row.linked %}<a href="#{{ row.id }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</td>
         <td>{{ row.value }}</td>
-        <td>{{ row.currency }}</td>
+        <td>{{ row.reported }}</td>
         <td{% if row.source_detail %} title="{{ row.source_detail }}"{% endif %}>{{ row.page }}{% if row.precision_note %} ({{ row.precision_note }}){% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
+  </div>
 </div>
 {% endblock %}

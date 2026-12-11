@@ -1,6 +1,8 @@
 """Plain-language labels for the public site: document titles, captions and reason codes."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from pydantic import JsonValue
 
@@ -94,6 +96,83 @@ def document_title(
     return title
 
 
+_CURRENCY_SYMBOLS = {"USD": "$", "EUR": "\u20ac", "GBP": "\u00a3"}
+_SCALE_WORDS = {1_000: "thousands", 1_000_000: "millions", 1_000_000_000: "billions"}
+_MAGNITUDES = ((Decimal(10) ** 9, "billion"), (Decimal(10) ** 6, "million"))
+
+
+@dataclass(slots=True, frozen=True)
+class HumanValue:
+    """A value as people read it: scaled with units, plus the figure as printed in the source."""
+
+    display: str
+    reported: str
+    amount: Decimal | None = None
+    scale: int | None = None
+
+
+def _group(number: Decimal) -> str:
+    """Thousands separators with a dot decimal, whatever the process locale is."""
+    return format(number, ",f")
+
+
+def _round(number: Decimal, places: int) -> Decimal:
+    return number.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def _scale_words(scale: int) -> str:
+    return _SCALE_WORDS.get(scale, f"units of {scale:,}")
+
+
+def _numeric_parts(
+    currency: str | None, normalized: JsonValue
+) -> tuple[Decimal, int, str | None] | None:
+    if not isinstance(normalized, dict):
+        return None
+    raw = normalized.get("raw_numeric")
+    if not isinstance(raw, str):
+        return None
+    try:
+        number = Decimal(raw)
+    except InvalidOperation:
+        return None
+    if not number.is_finite():
+        return None
+    factor = normalized.get("scale_factor", 1)
+    scale = int(factor) if isinstance(factor, int | float) and not isinstance(factor, bool) else 1
+    code = normalized.get("currency")
+    unit = code if isinstance(code, str) and code else currency
+    return number, max(scale, 1), unit
+
+
+def human_value(value_raw: str, currency: str | None, normalized: JsonValue) -> HumanValue:
+    """`$78.2 billion` plus `78,213 (in millions)` for a scaled number, one format for all.
+
+    Text values (names, dates, ids) and numbers without a parsed amount come back unchanged.
+    """
+    parts = _numeric_parts(currency, normalized)
+    if parts is None:
+        return HumanValue(display=value_raw, reported="")
+    number, scale, unit = parts
+    amount = number * scale
+    reported = _group(number) + (f" (in {_scale_words(scale)})" if scale > 1 else "")
+    magnitude = abs(amount)
+    prefix = ""
+    if unit:
+        prefix = _CURRENCY_SYMBOLS.get(unit, f"{unit} ")
+    sign = "-" if amount < 0 else ""
+    for size, word in _MAGNITUDES:
+        if magnitude >= size:
+            body = f"{_group(_round(magnitude / size, 1))} {word}"
+            break
+    else:
+        places = max(-number.as_tuple().exponent, 0) if scale == 1 else 0  # type: ignore[operator]
+        body = _group(_round(magnitude, places))
+    return HumanValue(
+        display=f"{sign}{prefix}{body}", reported=reported, amount=amount, scale=scale
+    )
+
+
 def scale_note(normalized: JsonValue) -> str:
     """A table scale such as `values in units of 1,000`, or empty when the scale is 1."""
     if isinstance(normalized, dict):
@@ -110,7 +189,10 @@ def value_caption(
     currency: str | None,
     normalized: JsonValue,
 ) -> str:
-    """Caption naming the company, period, field, value, currency and table scale."""
+    """Caption naming the company, period, field, value with units, and the printed figure."""
+    human = human_value(value_raw, currency, normalized)
+    if human.reported:
+        return f"{title} - {humanize(field_path)}: {human.display}; printed as {human.reported}"
     details = [part for part in (currency or "", scale_note(normalized)) if part]
     suffix = f" ({', '.join(details)})" if details else ""
     return f"{title} - {humanize(field_path)}: {value_raw}{suffix}"

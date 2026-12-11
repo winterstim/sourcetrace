@@ -7,6 +7,8 @@ from report.labels import (
     LINE_HIGHLIGHT_LABEL,
     LINE_HIGHLIGHT_NOTE,
     METADATA_SOURCE_LABEL,
+    human_value,
+    humanize,
     reason_label,
     source_label,
     value_caption,
@@ -18,9 +20,14 @@ TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
 STATIC_FILES = ("style.css", "proof-link.js")
 
 SENTENCE = (
-    "SourceTrace reads documents and locates each reported number at its exact spot on the "
-    "source page."
+    "SourceTrace links each value read from a document to where it sits on the source page: "
+    "an exact highlight where the number was measured, a line-level highlight where only its "
+    "line is known. Values taken from SEC EDGAR metadata are labelled as such."
 )
+
+COMPANY_FIELDS = ("company_name", "vendor_name")
+DATE_FIELDS = ("filing_date", "issue_date", "period_end")
+MAX_ALT_FIELDS = 6
 
 API_REQUEST_EXAMPLE = """curl -X POST https://your-host.example/v1/extract \\
   -H "Authorization: Bearer $SOURCETRACE_API_KEY" \\
@@ -114,8 +121,59 @@ def _doc_title(document: SiteDocument) -> str:
     return document.title
 
 
+def _value_key(doc_id: str, value_id: str) -> tuple[str, str]:
+    """Anchor ids repeat across documents, so a value is only identified with its document."""
+    return doc_id, value_id
+
+
+def _page_alt(title: str, page_num: int, labels: list[str]) -> str:
+    alt = f"Page {page_num} of {title}"
+    if not labels:
+        return alt
+    shown = labels[:MAX_ALT_FIELDS]
+    extra = len(labels) - len(shown)
+    tail = f" and {extra} more" if extra > 0 else ""
+    return f"{alt}, highlighted: {', '.join(shown)}{tail}"
+
+
+def _sort_key_documents(site: SiteData) -> list[SiteDocument]:
+    """Company name A to Z, newest filing first within a company."""
+    first: dict[tuple[str, tuple[str, ...]], str] = {}
+    for value in site.values:
+        for group, fields in (("company", COMPANY_FIELDS), ("date", DATE_FIELDS)):
+            if value.field_path in fields and value.value_raw.strip():
+                first.setdefault((value.doc_id, (group, value.field_path)), value.value_raw.strip())
+
+    def pick(doc_id: str, group: str, fields: tuple[str, ...]) -> str:
+        for name in fields:
+            found = first.get((doc_id, (group, name)))
+            if found:
+                return found
+        return ""
+
+    ordered = sorted(
+        site.documents,
+        key=lambda d: pick(d.doc_id, "date", DATE_FIELDS),
+        reverse=True,
+    )
+    return sorted(
+        ordered,
+        key=lambda d: (
+            not pick(d.doc_id, "company", COMPANY_FIELDS),
+            pick(d.doc_id, "company", COMPANY_FIELDS).casefold(),
+        ),
+    )
+
+
+def _as_of(watermark: str) -> str:
+    """The calendar day of the newest verified value, or empty when there is none."""
+    return watermark[:10] if len(watermark) >= 10 else ""
+
+
 def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
-    by_value: dict[str, SiteValue] = {value.value_id: value for value in site.values}
+    by_value: dict[tuple[str, str], SiteValue] = {
+        _value_key(value.doc_id, value.value_id): value for value in site.values
+    }
     pages = {(doc.doc_id, page.page_num): page for doc in site.documents for page in doc.pages}
     # Prefer a highlight that sits on the number itself for the front-page example.
     ordered = sorted(site.citations, key=lambda c: c.precision != "token")
@@ -123,9 +181,12 @@ def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
         page = pages.get((citation.doc_id, citation.page_num))
         if page is None:
             continue
-        value = by_value[citation.value_id]
+        value = by_value[_value_key(citation.doc_id, citation.value_id)]
         return {
             "image": page.image,
+            "alt": _page_alt(
+                titles[citation.doc_id], citation.page_num, [humanize(value.field_path)]
+            ),
             "width": page.width,
             "height": page.height,
             "rect": _rect_view(citation),
@@ -173,7 +234,9 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         headline.append(
             {
                 "value": str(metrics.metadata_values),
-                "label": "values taken from SEC EDGAR metadata instead of a page highlight",
+                "label": (
+                    "values taken from SEC EDGAR metadata, labelled as such (no page highlight)"
+                ),
             }
         )
     headline.append(
@@ -188,13 +251,14 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         "sentence": SENTENCE,
         "headline": headline,
         "hero": _hero(site, titles),
+        "as_of": _as_of(metrics.source_watermark),
         "documents": [
             {
                 "href": f"docs/{doc.doc_id}.html",
                 "title": _doc_title(doc),
                 "value_count": len(doc.value_ids),
             }
-            for doc in site.documents
+            for doc in _sort_key_documents(site)
         ],
         "benchmark_headers": BENCHMARK_HEADERS,
         "benchmark_rows": [_benchmark_row(row) for row in site.benchmark],
@@ -213,48 +277,61 @@ def render_site(site: SiteData, site_dir: Path) -> None:
     values_by_doc: dict[str, list[SiteValue]] = {}
     for value in site.values:
         values_by_doc.setdefault(value.doc_id, []).append(value)
-    citations_by_value = {citation.value_id: citation for citation in site.citations}
+    citations_by_value = {
+        _value_key(citation.doc_id, citation.value_id): citation for citation in site.citations
+    }
+    values_by_key = {_value_key(value.doc_id, value.value_id): value for value in site.values}
     for document in site.documents:
         pages = []
         for page in document.pages:
-            rects = [
-                _rect_view(citation)
+            on_page = [
+                citation
                 for citation in site.citations
                 if citation.doc_id == document.doc_id and citation.page_num == page.page_num
+            ]
+            rects = [_rect_view(citation) for citation in on_page]
+            labels = [
+                humanize(values_by_key[_value_key(c.doc_id, c.value_id)].field_path)
+                for c in on_page
             ]
             pages.append(
                 {
                     "num": page.page_num,
+                    "alt": _page_alt(_doc_title(document), page.page_num, labels),
                     "image": page.image,
                     "width": page.width,
                     "height": page.height,
                     "rects": rects,
                 }
             )
-        rows = [
-            {
-                "id": value.value_id,
-                "field_path": value.field_path,
-                "value": value.value_raw,
-                "currency": value.currency or "",
-                "page": (
-                    METADATA_SOURCE_LABEL
-                    if value.provenance == "metadata"
-                    else ""
-                    if value.page_num is None
-                    else str(value.page_num)
-                ),
-                "precision_note": (
-                    LINE_HIGHLIGHT_LABEL
-                    if value.value_id in citations_by_value
-                    and citations_by_value[value.value_id].precision == "line"
-                    else ""
-                ),
-                "source_detail": value.provenance_detail or "",
-                "linked": value.value_id in citations_by_value,
-            }
-            for value in values_by_doc.get(document.doc_id, [])
-        ]
+        rows = []
+        for value in values_by_doc.get(document.doc_id, []):
+            key = _value_key(value.doc_id, value.value_id)
+            human = human_value(value.value_raw, value.currency, value.value_normalized)
+            rows.append(
+                {
+                    "id": value.value_id,
+                    "label": humanize(value.field_path),
+                    "field_path": value.field_path,
+                    "value": human.display,
+                    "reported": human.reported,
+                    "page": (
+                        METADATA_SOURCE_LABEL
+                        if value.provenance == "metadata"
+                        else ""
+                        if value.page_num is None
+                        else str(value.page_num)
+                    ),
+                    "precision_note": (
+                        LINE_HIGHLIGHT_LABEL
+                        if key in citations_by_value and citations_by_value[key].precision == "line"
+                        else ""
+                    ),
+                    "source_detail": value.provenance_detail or "",
+                    "linked": key in citations_by_value,
+                    "anchor": key not in citations_by_value,
+                }
+            )
         doc_context = {
             "prefix": "../",
             "title": _doc_title(document),

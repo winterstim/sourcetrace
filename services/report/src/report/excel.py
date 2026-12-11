@@ -37,6 +37,8 @@ def write_workbook(sheets: list[Sheet], path: Path) -> None:
     workbook.properties.creator = "SourceTrace"
     workbook.properties.created = _FIXED_TIME
     workbook.properties.modified = _FIXED_TIME
+    # openpyxl cannot store cached formula results, so make Excel and Sheets compute on open.
+    workbook.calculation.fullCalcOnLoad = True
     for sheet in sheets:
         worksheet = workbook.create_sheet(sheet.name)
         worksheet.append(list(sheet.headers))
