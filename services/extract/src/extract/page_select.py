@@ -4,10 +4,15 @@ import re
 from dataclasses import dataclass
 
 from core_verify import ParsedDocument, ParsedPage
+from core_verify.scale_text import find_scale_mentions
 from extract.doc_types.base import DocTypeSpec, FieldSpec
 
 _NUMERIC_TOKEN_RE = re.compile(r"^[(\[]?[$€£]?-?\d[\d,]*(?:\.\d+)?[)\]]?%?$")
-_SCALE_RE = re.compile(r"\bin\s+(?:thousands|millions|billions)\b|['\u2019$]000s?\b")
+_STATEMENT_TITLE_RE = re.compile(
+    r"\bconsolidated\s+(?:statements?\s+of\s+(?:operations|income|comprehensive\s+(?:income|loss)"
+    r"|earnings|cash\s+flows?|financial\s+(?:position|condition))"
+    r"|balance\s+sheets?)"
+)
 _CONTINUED_RE = re.compile(r"\bcontinued\b")
 _WORD_RE = re.compile(r"[a-z][a-z0-9]{2,}")
 _STOPWORDS = frozenset(
@@ -49,6 +54,9 @@ _MAX_TABLES_COUNTED = 3
 _MAX_HITS_PER_PHRASE = 3
 _FIRST_PAGE_BONUS = 2.0
 _LEADING_TOKENS = 50
+_TITLE_TOKENS = 40
+_TITLE_PREFIX_TOKENS = 12
+_STATEMENT_TITLE_WEIGHT = 8.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +88,19 @@ def _numeric_density(page: ParsedPage) -> float:
     return numeric / len(page.tokens)
 
 
+_REFERENCE_WORDS = frozenset({"see", "refer", "in", "under", "our", "to", "and", "with", "of"})
+
+
+def _opens_with_statement_title(page: ParsedPage) -> bool:
+    """Whether the page opens with a financial statement title rather than citing one."""
+    leading = " ".join(token.text for token in page.tokens[:_TITLE_TOKENS]).casefold()
+    match = _STATEMENT_TITLE_RE.search(leading)
+    if match is None:
+        return False
+    before = leading[: match.start()].split()
+    return len(before) <= _TITLE_PREFIX_TOKENS and not _REFERENCE_WORDS.intersection(before[-3:])
+
+
 def score_page(page: ParsedPage, spec: DocTypeSpec, fields: tuple[FieldSpec, ...]) -> float:
     """Score how likely a page holds values for ``fields`` of ``spec``; higher is better."""
     text = _normalize(page.text)
@@ -92,8 +113,10 @@ def score_page(page: ParsedPage, spec: DocTypeSpec, fields: tuple[FieldSpec, ...
         if not field_spec.keywords:
             for word in sorted(_derived_words(field_spec)):
                 score += _DERIVED_WORD_WEIGHT * _phrase_hits(text, word)
-    if any(field_spec.supports_scale for field_spec in fields) and _SCALE_RE.search(text):
+    if any(field_spec.supports_scale for field_spec in fields) and find_scale_mentions(text):
         score += _SCALE_WEIGHT
+    if _opens_with_statement_title(page):
+        score += _STATEMENT_TITLE_WEIGHT
     score += _NUMERIC_DENSITY_WEIGHT * min(_numeric_density(page), _NUMERIC_DENSITY_CAP)
     score += _TABLE_WEIGHT * min(len(page.tables), _MAX_TABLES_COUNTED)
     if page.page_num == 1:

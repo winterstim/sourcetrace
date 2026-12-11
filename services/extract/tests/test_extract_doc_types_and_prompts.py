@@ -921,7 +921,7 @@ def test_currency_qualified_scale_is_local_to_table() -> None:
     assert ambiguous
 
 
-def test_adjacent_unscaled_table_accepts_only_its_own_scope(
+def test_adjacent_undeclared_table_is_never_read_as_unscaled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     words = ["Amounts", "in", "$", "millions", "Revenue", "42", "Count", "Total", "7"]
@@ -1005,7 +1005,8 @@ def test_adjacent_unscaled_table_accepts_only_its_own_scope(
     )
     try:
         result = extract_document(doc, run_id=uuid4(), settings=settings)
-        assert len(result.verified_fields) == 1
+        assert not result.verified_fields
+        assert any(r.reason_code == ReasonCode.SCALE_UNVERIFIED for r in result.rejected_fields)
         use_wrong_scale = True
         result = extract_document(doc, run_id=uuid4(), settings=settings)
         assert not result.verified_fields

@@ -5,17 +5,23 @@ from typing import Literal
 import pdfplumber
 import pymupdf
 import pytesseract
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup
 from pdfminer.psexceptions import PSException
 from PIL import Image, ImageDraw
 
-from core_verify.html_split import DEFAULT_HTML_PAGE_MAX_CHARS, split_html_pages
+from core_verify.html_split import (
+    DEFAULT_HTML_PAGE_MAX_CHARS,
+    WordLayout,
+    split_html_pages,
+    tables_with_layouts,
+)
 from core_verify.models import (
     DocumentParseError,
     PageToken,
     ParsedDocument,
     ParsedPage,
     RotationDeg,
+    TableLayout,
     validate_doc_id,
 )
 from core_verify.tokens import (
@@ -439,32 +445,10 @@ def _parse_pdf(
         pdf_doc.close()
 
 
-def _extract_html_tables(soup: BeautifulSoup) -> list[list[list[str]]]:
-    tables: list[list[list[str]]] = []
-    for table_el in soup.find_all("table"):
-        if not isinstance(table_el, Tag):
-            continue
-        table_rows: list[list[str]] = []
-        for tr in table_el.find_all("tr"):
-            if not isinstance(tr, Tag) or tr.find_parent("table") is not table_el:
-                continue
-            cells = [
-                cell
-                for cell in tr.find_all(["th", "td"])
-                if isinstance(cell, Tag) and cell.find_parent("table") is table_el
-            ]
-            row = [" ".join(cell.get_text(" ", strip=True).split()) for cell in cells]
-            if any(row):
-                table_rows.append(row)
-        if table_rows:
-            tables.append(table_rows)
-    return tables
-
-
 def _extract_html_tokens_and_lines(
     soup: BeautifulSoup,
     page_num: int,
-) -> tuple[list[PageToken], list[tuple[list[str], float]], str]:
+) -> tuple[list[PageToken], list[tuple[list[str], float]], str, list[int]]:
     raw_text = soup.get_text("\n")
     lines: list[list[str]] = []
     for raw_line in raw_text.splitlines():
@@ -477,8 +461,10 @@ def _extract_html_tokens_and_lines(
 def _html_lines_to_tokens(
     lines: list[list[str]],
     page_num: int,
-) -> tuple[list[PageToken], list[tuple[list[str], float]], str]:
+) -> tuple[list[PageToken], list[tuple[list[str], float]], str, list[int]]:
+    """Turn lines of words into tokens; also return, per word, the token count before it."""
     tokens: list[PageToken] = []
+    word_to_token: list[int] = []
     positioned_lines: list[tuple[list[str], float]] = []
     usable = 1.0 - 2.0 * _HTML_MARGIN
     n_lines = max(1, len(lines))
@@ -504,14 +490,16 @@ def _html_lines_to_tokens(
             x1 = cursor_x + slot_w - word_pad * 0.5
             cursor_x += slot_w
 
+            word_to_token.append(len(tokens))
             bbox = clamp_bbox(x0, y0, x1, y1)
             if bbox is None:
                 continue
             token_id = make_token_id(page_num, len(tokens))
             tokens.append(PageToken(token_id=token_id, text=word, bbox_norm=bbox))
 
+    word_to_token.append(len(tokens))
     page_text = "\n".join(" ".join(line) for line in lines)
-    return tokens, positioned_lines, page_text
+    return tokens, positioned_lines, page_text, word_to_token
 
 
 def _render_html_png(
@@ -539,6 +527,7 @@ def _build_html_page(
     page_text: str,
     tables: list[list[list[str]]],
     image_path: str | None,
+    table_layouts: list[TableLayout] | None = None,
 ) -> ParsedPage:
     return ParsedPage(
         page_num=page_num,
@@ -552,7 +541,33 @@ def _build_html_page(
         tables=tables,
         tokens_sha256=compute_tokens_sha256(tokens),
         image_path=image_path,
+        table_layouts=table_layouts,
     )
+
+
+def _token_layouts(
+    layouts: list[WordLayout | None], word_to_token: list[int]
+) -> list[TableLayout] | None:
+    """Convert word-offset layouts to token-index layouts; None unless every table has one."""
+    last = len(word_to_token) - 1
+    out: list[TableLayout] = []
+
+    def at(word: int) -> int:
+        return word_to_token[min(max(word, 0), last)]
+
+    for layout in layouts:
+        if layout is None:
+            return None
+        out.append(
+            TableLayout(
+                start=at(layout.start),
+                end=at(layout.end),
+                cells=[
+                    [(at(s), at(e), col, span) for s, e, col, span in row] for row in layout.cells
+                ],
+            )
+        )
+    return out
 
 
 def _parse_html(
@@ -570,20 +585,34 @@ def _parse_html(
     sub_pages = split_html_pages(soup, html_page_max_chars)
     if sub_pages is None:
         page_num = 1
-        tables = _extract_html_tables(soup)
-        tokens, positioned_lines, page_text = _extract_html_tokens_and_lines(soup, page_num)
+        tables, word_layouts = tables_with_layouts(soup)
+        tokens, positioned_lines, page_text, word_to_token = _extract_html_tokens_and_lines(
+            soup, page_num
+        )
         image_path: str | None = None
         if render_png_dir is not None:
             image_path = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
-        return [_build_html_page(page_num, tokens, page_text, tables, image_path)]
+        layouts = _token_layouts(word_layouts, word_to_token)
+        return [_build_html_page(page_num, tokens, page_text, tables, image_path, layouts)]
 
     pages: list[ParsedPage] = []
     for page_num, sub in enumerate(sub_pages, start=1):
-        tokens, positioned_lines, page_text = _html_lines_to_tokens(sub.lines, page_num)
+        tokens, positioned_lines, page_text, word_to_token = _html_lines_to_tokens(
+            sub.lines, page_num
+        )
         sub_image: str | None = None
         if render_png_dir is not None:
             sub_image = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
-        pages.append(_build_html_page(page_num, tokens, page_text, sub.tables, sub_image))
+        pages.append(
+            _build_html_page(
+                page_num,
+                tokens,
+                page_text,
+                sub.tables,
+                sub_image,
+                _token_layouts(sub.layouts, word_to_token),
+            )
+        )
     return pages
 
 

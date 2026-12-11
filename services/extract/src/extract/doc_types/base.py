@@ -30,6 +30,7 @@ class FieldSpec:
     supports_scale: bool = False
     example: str | None = None
     keywords: tuple[str, ...] = ()
+    latest_period_only: bool = False
 
 
 CandidateConverter = Callable[

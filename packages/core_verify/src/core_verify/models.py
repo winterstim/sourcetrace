@@ -62,6 +62,20 @@ class PageToken(BaseModel):
         return _validate_bbox_norm(value)
 
 
+class TableLayout(BaseModel):
+    """Exact token geometry of one entry of ``ParsedPage.tables``.
+
+    ``start`` and ``end`` are the table's token indexes (end exclusive). ``cells`` mirrors the
+    table's rows: each cell is ``(first_token, end_token, column, column_span)`` with token
+    indexes into ``ParsedPage.tokens`` (end exclusive) and a grid column that is -1 when the
+    table uses row spans and columns cannot be trusted.
+    """
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    cells: list[list[tuple[int, int, int, int]]]
+
+
 class ParsedPage(BaseModel):
     """Parsed representation of a single page in upright display coordinates."""
 
@@ -76,6 +90,7 @@ class ParsedPage(BaseModel):
     tables: list[list[list[str]]]
     tokens_sha256: str
     image_path: str | None = None
+    table_layouts: list[TableLayout] | None = None
 
 
 class ParsedDocument(BaseModel):

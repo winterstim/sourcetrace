@@ -388,6 +388,7 @@ def _extract_whole_document(
             candidates,
             locale_hint=doc.locale_hint,
             scale_field_paths=scale_paths,
+            period_field_paths=_period_paths(doc_type_spec),
         )
         verified, rejected = _reconcile_outcome_fields(
             report.verified,
@@ -535,6 +536,11 @@ def _extract_whole_document(
     )
 
 
+def _period_paths(doc_type_spec: DocTypeSpec) -> frozenset[str]:
+    """Fields read from period-by-period tables, which must cite the latest period column."""
+    return frozenset(f.field_path for f in doc_type_spec.fields if f.latest_period_only)
+
+
 def _should_chunk(
     parsed_doc: ParsedDocument,
     doc_type_spec: DocTypeSpec,
@@ -671,6 +677,7 @@ def _extract_in_chunks(
                 candidates,
                 locale_hint=doc.locale_hint,
                 scale_field_paths=scale_paths,
+                period_field_paths=_period_paths(doc_type_spec),
             )
             verified, rejected = _reconcile_outcome_fields(
                 report.verified, [*schema_rejected, *report.rejected]

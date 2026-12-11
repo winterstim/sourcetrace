@@ -257,11 +257,13 @@ def test_page_selection_pulls_in_the_page_before_a_continued_table() -> None:
     assert {30, 31} <= nums
 
 
-def _verified(path: str, page: int, tokens: list[str], value: str = "1") -> VerifiedField:
+def _verified(
+    path: str, page: int, tokens: list[str], value: str = "1", *, normalized: str | None = None
+) -> VerifiedField:
     return VerifiedField(
         field_path=path,
         value_raw=value,
-        value_normalized=value,
+        value_normalized=normalized if normalized is not None else value,
         value_type="string",
         page_num=page,
         token_ids=tokens,
@@ -284,12 +286,15 @@ def test_merge_prefers_verified_and_is_independent_of_chunk_order() -> None:
     results = [
         ChunkResult(
             1,
-            verified=(_verified("a", 5, ["p5_t0002"], "late"),),
+            verified=(_verified("a", 5, ["p5_t0002"], "late", normalized="same"),),
             rejected=(_rejected("b", ReasonCode.SCHEMA_INVALID, "Missing required field 'b'"),),
         ),
         ChunkResult(
             2,
-            verified=(_verified("a", 3, ["p3_t0001"], "early"), _verified("b", 3, ["p3_t0009"])),
+            verified=(
+                _verified("a", 3, ["p3_t0001"], "early", normalized="same"),
+                _verified("b", 3, ["p3_t0009"]),
+            ),
             rejected=(_rejected("c", ReasonCode.TOKEN_MISMATCH, "no match", "42"),),
         ),
         ChunkResult(
@@ -315,9 +320,15 @@ def test_merge_prefers_verified_and_is_independent_of_chunk_order() -> None:
 
 
 def test_merge_ties_break_by_page_then_token_ids_and_keep_scale_context() -> None:
-    first = _verified("a", 4, ["p4_t0007"], "x").model_copy(update={"scale_factor": 1000})
-    second = _verified("a", 2, ["p2_t0001"], "y").model_copy(update={"scale_factor": 1})
-    third = _verified("a", 2, ["p2_t0000"], "z").model_copy(update={"scale_factor": 1_000_000})
+    first = _verified("a", 4, ["p4_t0007"], "x", normalized="v").model_copy(
+        update={"scale_factor": 1000}
+    )
+    second = _verified("a", 2, ["p2_t0001"], "y", normalized="v").model_copy(
+        update={"scale_factor": 1}
+    )
+    third = _verified("a", 2, ["p2_t0000"], "z", normalized="v").model_copy(
+        update={"scale_factor": 1_000_000}
+    )
     verified, _ = merge_chunk_results([ChunkResult(1, (first, second, third), ())])
     assert [(v.value_raw, v.scale_factor) for v in verified] == [("z", 1_000_000)]
 

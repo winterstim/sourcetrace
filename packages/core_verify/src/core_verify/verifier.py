@@ -37,6 +37,7 @@ from core_verify.normalize import (
     parse_decimal_value,
     to_minor_units,
 )
+from core_verify.periods import apply_period_guard
 from core_verify.scale import apply_scale_guard
 from core_verify.tokens import DEFAULT_PADDED_BOX_EPS, tokens_in_padded_box, union_bbox
 
@@ -736,6 +737,7 @@ def verify_extraction_with_scale_guard(
     locale_hint: str | None = None,
     *,
     scale_field_paths: Collection[str] = (),
+    period_field_paths: Collection[str] = (),
 ) -> VerificationReport:
     """Verify candidates after rejecting unproven scaled values.
 
@@ -743,9 +745,14 @@ def verify_extraction_with_scale_guard(
     example "in thousands"). Candidates for those fields are rejected with SCALE_UNVERIFIED
     unless a matching declaration is found near their citation. Callers take the list from
     their own field schema.
+
+    ``period_field_paths`` lists fields read from period-by-period tables; a cited cell must
+    be in the column of the most recent period or the candidate is rejected (VALUE_MISMATCH).
     """
     safe, scale_rejected = apply_scale_guard(parsed_doc, candidates, scale_field_paths)
+    safe, period_rejected = apply_period_guard(parsed_doc, safe, period_field_paths)
     report = verify_extraction(parsed_doc, safe, locale_hint)
     return VerificationReport(
-        verified=report.verified, rejected=[*scale_rejected, *report.rejected]
+        verified=report.verified,
+        rejected=[*scale_rejected, *period_rejected, *report.rejected],
     )

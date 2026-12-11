@@ -118,6 +118,7 @@ def test_contract_model_schemas_match_spec() -> None:
         "tables",
         "tokens_sha256",
         "image_path",
+        "table_layouts",
     }
 
 

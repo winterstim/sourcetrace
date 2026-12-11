@@ -2,8 +2,17 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
-from core_verify import ParsedDocument, ReasonCode, RejectedField, VerifiedField, format_page_tokens
+from core_verify import (
+    NormalizedNumeric,
+    ParsedDocument,
+    ReasonCode,
+    RejectedField,
+    TokenCitation,
+    VerifiedField,
+    format_page_tokens,
+)
 from extract.models import reason_priority
 from extract.page_select import PageScore
 from extract.prompts import _format_page_tables
@@ -92,34 +101,123 @@ def _verified_rank(field: VerifiedField, chunk_index: int) -> tuple[int, int, tu
     return (chunk_index, field.page_num, tuple(field.token_ids))
 
 
+def _decimal_of(value: object) -> Decimal | None:
+    text = str(value).strip().replace(",", "").replace("$", "").replace("\u00a0", "")
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1]
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return None
+
+
+def _verified_value_key(field: VerifiedField) -> tuple[str, object]:
+    normalized = field.value_normalized
+    if isinstance(normalized, NormalizedNumeric):
+        return ("n", normalized.amount_minor_units)
+    return ("s", " ".join(str(normalized).casefold().split()))
+
+
+def _same_value(proposed: object, field: VerifiedField) -> bool:
+    """Whether a rejected proposal states the same value a verified field carries."""
+    left = _decimal_of(proposed)
+    right = _decimal_of(field.value_raw)
+    if left is not None and right is not None:
+        return left in {right, right * field.scale_factor}
+    return " ".join(str(proposed).casefold().split()) == " ".join(
+        field.value_raw.casefold().split()
+    )
+
+
+def _conflict(path: str, detail: str, winner: VerifiedField) -> RejectedField:
+    return RejectedField(
+        field_path=path,
+        proposed_value=winner.value_raw,
+        proposed_citation=TokenCitation(
+            page_num=winner.page_num,
+            token_ids=list(winner.token_ids),
+            source_quote=winner.source_quote,
+        ),
+        reason_code=ReasonCode.SCHEMA_INVALID,
+        reason_detail=detail,
+    )
+
+
 def merge_chunk_results(
     results: Sequence[ChunkResult],
 ) -> tuple[list[VerifiedField], list[RejectedField]]:
     """Merge per-chunk candidates into one value per field, independent of input order.
 
-    A field with any verified candidate takes the verified candidate from the earliest
-    (most relevant) chunk, ties broken by page number then token ids; the winner keeps its own
-    scale factor and currency. A field with no verified candidate keeps its most informative
-    rejection: one that proposed a value, then a refusal, then other failures, then a plain
-    missing-field marker; ties go to the earliest chunk. Output is sorted by field path.
+    A field whose verified candidates all agree takes the one from the earliest (most
+    relevant) chunk, ties broken by page number then token ids; the winner keeps its own
+    scale factor and currency. A field is routed to review with a conflict reason instead
+    when verified candidates disagree, or when a chunk ranked as early or earlier proposed a
+    different value that was rejected. A field with no verified candidate keeps its most
+    informative rejection: one that proposed a value, then a refusal, then other failures,
+    then a plain missing-field marker; ties go to the earliest chunk. Output is sorted by
+    field path.
     """
-    verified_by_path: dict[str, tuple[tuple[int, int, tuple[str, ...]], VerifiedField]] = {}
+    verified_by_path: dict[str, list[tuple[tuple[int, int, tuple[str, ...]], VerifiedField]]] = {}
     rejected_by_path: dict[str, tuple[tuple[int, int, int], RejectedField]] = {}
+    proposals: dict[str, list[tuple[int, RejectedField]]] = {}
     for result in results:
         for verified in result.verified:
             rank = _verified_rank(verified, result.chunk_index)
-            current = verified_by_path.get(verified.field_path)
-            if current is None or rank < current[0]:
-                verified_by_path[verified.field_path] = (rank, verified)
+            verified_by_path.setdefault(verified.field_path, []).append((rank, verified))
         for rejected in result.rejected:
             rank_r = _rejection_rank(rejected, result.chunk_index)
             current_r = rejected_by_path.get(rejected.field_path)
             if current_r is None or rank_r < current_r[0]:
                 rejected_by_path[rejected.field_path] = (rank_r, rejected)
-    verified_fields = [verified_by_path[path][1] for path in sorted(verified_by_path)]
+            if (
+                rejected.proposed_value is not None
+                and rejected.reason_code != ReasonCode.LLM_REFUSED
+            ):
+                proposals.setdefault(rejected.field_path, []).append((result.chunk_index, rejected))
+    verified_fields: list[VerifiedField] = []
+    conflicts: list[RejectedField] = []
+    for path in sorted(verified_by_path):
+        ranked = sorted(verified_by_path[path], key=lambda item: item[0])
+        (winner_rank, winner) = ranked[0]
+        other = next(
+            (v for _r, v in ranked[1:] if _verified_value_key(v) != _verified_value_key(winner)),
+            None,
+        )
+        if other is not None:
+            conflicts.append(
+                _conflict(
+                    path,
+                    f"Conflicting verified values across chunks: {winner.value_raw!r} "
+                    f"(page {winner.page_num}) vs {other.value_raw!r} (page {other.page_num})",
+                    winner,
+                )
+            )
+            continue
+        earlier = next(
+            (
+                r
+                for chunk_index, r in proposals.get(path, [])
+                if chunk_index <= winner_rank[0] and not _same_value(r.proposed_value, winner)
+            ),
+            None,
+        )
+        if earlier is not None:
+            conflicts.append(
+                _conflict(
+                    path,
+                    f"Conflicting values across chunks: verified {winner.value_raw!r} "
+                    f"(page {winner.page_num}) but an earlier chunk proposed "
+                    f"{earlier.proposed_value!r} ({earlier.reason_code.value})",
+                    winner,
+                )
+            )
+            continue
+        verified_fields.append(winner)
     rejected_fields = [
         rejected_by_path[path][1]
         for path in sorted(rejected_by_path)
         if path not in verified_by_path
     ]
+    rejected_fields.extend(conflicts)
+    rejected_fields.sort(key=lambda r: r.field_path)
     return verified_fields, rejected_fields
