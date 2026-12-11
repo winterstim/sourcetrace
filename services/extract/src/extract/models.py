@@ -77,6 +77,7 @@ class DocumentMetadata(BaseModel):
     accession_number: str | None = None
     form_type: str | None = None
     filing_date: date | None = None
+    period_of_report: date | None = None
 
     def is_empty(self) -> bool:
         return not any((self.cik, self.accession_number, self.form_type, self.filing_date))
@@ -97,6 +98,7 @@ class ManifestEntry(BaseModel):
     accession_number: str | None = None
     form_type: str | None = None
     filing_date: date | None = None
+    period_of_report: date | None = None
 
     @field_validator("doc_id")
     @classmethod
@@ -109,6 +111,7 @@ class ManifestEntry(BaseModel):
             accession_number=self.accession_number,
             form_type=self.form_type,
             filing_date=self.filing_date,
+            period_of_report=self.period_of_report,
         )
         return None if found.is_empty() else found
 

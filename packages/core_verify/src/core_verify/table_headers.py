@@ -18,11 +18,18 @@ _PERIOD_NUMBER_RE = re.compile(
     r"|(?<!\d)\d{1,2}/\d{1,2}/(?:19|20)?\d{2}(?!\d)"
     r"|\bq[1-4]\b|\bfy\s*\d{2}\b"
     r"|\b\d{1,2}\s*(?:weeks?|months?|days?)\b"
+    r"|\blevels?\s*\d\b"
     r"|\(\d{1,2}\)",
     re.IGNORECASE,
 )
 _PERIOD_LABEL_RE = re.compile(
     r"\b(?:ended|months?|weeks?|years?|fiscal|quarters?|as\s+of)\b", re.IGNORECASE
+)
+# A plain length ("8 years", "1-3 years", "over 6 months") is a value, not a period label.
+_BARE_DURATION_RE = re.compile(
+    r"^(?:(?:over|under|more\s+than|less\s+than|up\s+to|within)\s+)?\d+(?:\.\d+)?"
+    r"(?:\s*(?:-|to)\s*\d+(?:\.\d+)?)?\s*(?:years?|months?)$",
+    re.IGNORECASE,
 )
 _SIGNS = frozenset({"$", "%", ")", "(", "—", "-"})
 
@@ -32,6 +39,8 @@ def is_header_cell(cell: str) -> bool:
     text = cell.strip()
     if not text or text in _SIGNS:
         return True
+    if _BARE_DURATION_RE.match(text):
+        return False
     if _YEAR_CELL_RE.match(text) or _DATE_CELL_RE.match(text) or _PERIOD_LABEL_RE.search(text):
         return True
     return not any(ch.isdigit() for ch in _PERIOD_NUMBER_RE.sub(" ", text))

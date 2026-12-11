@@ -37,6 +37,7 @@ from core_verify.normalize import (
     parse_decimal_value,
     to_minor_units,
 )
+from core_verify.period_dates import document_period
 from core_verify.periods import apply_period_guard
 from core_verify.scale import apply_scale_guard
 from core_verify.tokens import DEFAULT_PADDED_BOX_EPS, tokens_in_padded_box, union_bbox
@@ -757,6 +758,8 @@ def verify_extraction_with_scale_guard(
     *,
     scale_field_paths: Collection[str] = (),
     period_field_paths: Collection[str] = (),
+    document_period_end: date | None = None,
+    document_form_type: str | None = None,
 ) -> VerificationReport:
     """Verify candidates after rejecting unproven scaled values.
 
@@ -767,9 +770,19 @@ def verify_extraction_with_scale_guard(
 
     ``period_field_paths`` lists fields read from period-by-period tables; a cited cell must
     be in the column of the most recent period or the candidate is rejected (VALUE_MISMATCH).
+    The period must also be the one the document reports on: its end is read from the cover
+    page (or ``document_period_end`` when the caller has a trusted record of it) and the form
+    (``document_form_type``, for example "10-Q") fixes the length of the period.
     """
     safe, scale_rejected = apply_scale_guard(parsed_doc, candidates, scale_field_paths)
-    safe, period_rejected = apply_period_guard(parsed_doc, safe, period_field_paths)
+    period = (
+        document_period(parsed_doc, period_end=document_period_end, form_type=document_form_type)
+        if period_field_paths
+        else None
+    )
+    safe, period_rejected = apply_period_guard(
+        parsed_doc, safe, period_field_paths, doc_period=period
+    )
     report = verify_extraction(parsed_doc, safe, locale_hint)
     return VerificationReport(
         verified=report.verified,

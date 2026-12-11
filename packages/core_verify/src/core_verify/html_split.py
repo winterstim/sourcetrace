@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
+from core_verify.period_dates import has_column_labels, has_period_text
 from core_verify.scale_text import is_scale_note
 from core_verify.table_headers import is_header_row
 
@@ -353,17 +354,23 @@ def _split_oversized(unit: _Unit, max_chars: int) -> list[_Unit]:
         body = atoms[len(header) :]
         budget = max(1, max_chars - sum(a.chars for a in header))
         chunks: list[list[_Unit]] = []
+        starts: list[int] = []
         current: list[_Unit] = []
         size = 0
-        for atom in body:
+        for position, atom in enumerate(body):
             if current and size + atom.chars > budget:
                 chunks.append(current)
                 current, size = [], 0
+            if not current:
+                starts.append(position)
             current.append(atom)
             size += atom.chars
         if current:
             chunks.append(current)
-        table_pieces = [_table_piece(header, chunk) for chunk in chunks or [[]]]
+        table_pieces = [
+            _table_piece(_piece_header(header, body, start), chunk)
+            for start, chunk in zip(starts or [0], chunks or [[]], strict=True)
+        ]
         table_pieces[0].boundary = unit.boundary
         return table_pieces
     pieces: list[_Unit] = []
@@ -386,6 +393,33 @@ def _split_oversized(unit: _Unit, max_chars: int) -> list[_Unit]:
             # Words were cut across pieces, so cell geometry no longer applies.
             pieces[0].layouts = [None for _ in unit.tables]
     return pieces
+
+
+def _piece_header(header: list[_Unit], body: list[_Unit], start: int) -> list[_Unit]:
+    """Header rows a piece starting at ``body[start]`` repeats.
+
+    Besides the table's leading header, a piece repeats the last period rows above it: a
+    stacked "Three Months Ended ..." row is added to the header, and a whole header block
+    (period and column labels) that restarts the table further down replaces it, so that no
+    row is read under the period of a block it does not belong to.
+    """
+    run: tuple[int, int] | None = None
+    first: int | None = None
+    for position in range(start + 1):
+        row = body[position].tables[0][0] if position < start else None
+        if row is not None and is_header_row(row) and any(cell.strip() for cell in row):
+            first = position if first is None else first
+        elif first is not None:
+            if has_period_text([a.tables[0][0] for a in body[first:position]]):
+                run = (first, position)
+            first = None
+    if run is None:
+        return header
+    carried = body[run[0] : run[1]]
+    if has_column_labels([a.tables[0][0] for a in carried]):
+        notes = [a for a in header if is_scale_note(" ".join(a.tables[0][0]))]
+        return [*notes, *carried]
+    return [*header, *carried]
 
 
 def _table_piece(header: list[_Unit], body: list[_Unit]) -> _Unit:

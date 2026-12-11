@@ -53,15 +53,18 @@ _FILLER = _words(
 _COVER = _words(
     "UNITED STATES SECURITIES AND EXCHANGE COMMISSION FORM 10-K ANNUAL REPORT Commission "
     "file number 001-99999 Central Index Key 0000900001 Meridian Orbital Technologies Inc. "
-    "exact name of registrant as specified in its charter Date of report 2026-02-24"
+    "exact name of registrant as specified in its charter For the fiscal year ended "
+    "December 31, 2025 Date of report 2026-02-24"
 )
 _INCOME = _words(
-    "CONSOLIDATED STATEMENTS OF OPERATIONS (in dollars) Total revenues $482,500,000.00 "
+    "CONSOLIDATED STATEMENTS OF OPERATIONS (in dollars) For the year ended December 31, "
+    "2025 Total revenues $482,500,000.00 "
     "$411,200,000.00 Cost of revenues $300,100,000.00 $270,000,000.00 Operating income "
     "$74,125,000.00 $60,000,000.00 Net income $50,000,000.00 $41,000,000.00"
 )
 _BALANCE = _words(
-    "CONSOLIDATED BALANCE SHEETS (in dollars) Cash and cash equivalents $34,900,000.00 "
+    "CONSOLIDATED BALANCE SHEETS (in dollars) As of December 31, 2025 Cash and cash "
+    "equivalents $34,900,000.00 "
     "$30,000,000.00 Accounts receivable $90,000,000.00 $85,000,000.00 Total assets "
     "$900,000,000.00 $850,000,000.00"
 )

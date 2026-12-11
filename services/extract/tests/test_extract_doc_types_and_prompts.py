@@ -446,7 +446,6 @@ def test_long_document_evidence_and_identity(
     requests: list[LLMRequest[ExtractionOutput]] = []
     conflicting = False
     invalid_late = False
-    selection_choice: int | None = None
 
     def fake_call(
         request: LLMRequest[ExtractionOutput], **kwargs: object
@@ -455,28 +454,7 @@ def test_long_document_evidence_and_identity(
 
         requests.append(request)
         content = request.messages[1].content
-        if request.response_schema.__name__ == "_CandidateSelection":
-            assert "surrounding text" in content
-            assert "Candidate 3:" in content
-            assert "2024" in content and "2025" in content
-            assert "most recent period" in request.messages[0].content
-            selected = request.response_schema.model_validate({"candidate_index": selection_choice})
-            return LLMResponse(
-                parsed=selected,
-                raw_text=selected.model_dump_json(),
-                provider="openai",
-                model="test",
-                usage=TokenUsage(
-                    input_tokens=1,
-                    output_tokens=1,
-                    total_tokens=2,
-                    estimated_cost_usd=Decimal("0"),
-                    pricing_version="test",
-                ),
-                latency_ms=1,
-                attempts=1,
-                prompt_sha256="a" * 64,
-            )
+        assert request.response_schema.__name__ != "_CandidateSelection"
         match = re.search(r"\[(p1_t\d+)\]NEEDLE", content)
         value = "WRONG" if match is not None and invalid_late else "NEEDLE"
         quote = "NEEDLE"
@@ -534,10 +512,9 @@ def test_long_document_evidence_and_identity(
         assert conflict.status == "partial"
         assert not conflict.verified_fields
         assert conflict.rejected_fields[0].reason_code == ReasonCode.SCHEMA_INVALID
-        selection_choice = 3
-        selected = extract_document(doc, run_id=uuid4(), settings=settings)
-        assert selected.status == "completed"
-        assert selected.verified_fields[0].value_raw == "NEEDLE"
+        # Disagreeing verified values are never settled by asking a model again.
+        again = extract_document(doc, run_id=uuid4(), settings=settings)
+        assert again.status == "partial" and not again.verified_fields
         invalid_late = True
         failed = extract_document(doc, run_id=uuid4(), settings=settings)
         assert failed.status == "partial"

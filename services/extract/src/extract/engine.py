@@ -5,7 +5,7 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -16,13 +16,17 @@ from pydantic import BaseModel
 from core_verify import (
     DEFAULT_HTML_PAGE_MAX_CHARS,
     DocumentParseError,
+    DocumentPeriod,
     ParsedDocument,
     ReasonCode,
     RejectedField,
     VerifiedField,
+    document_period,
+    judge_citation,
     parse_document,
     verify_extraction_with_scale_guard,
 )
+from core_verify.models import ParsedPage
 from core_verify.parser import MAX_HTML_BYTES, MAX_PDF_BYTES
 from extract.chunking import (
     ChunkResult,
@@ -57,17 +61,12 @@ from llm_adapter import (
     call_structured,
 )
 from llm_adapter.config import ProviderName
-from llm_adapter.models import Message
 from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.logging import redact_secrets
 from sourcetrace_platform.runs import RunStatus
 
 _TEXT_PREVIEW_LEN = 500
 _MAX_ERROR_DETAIL_LEN = 2000
-
-
-class _CandidateSelection(BaseModel):
-    candidate_index: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +356,77 @@ def _verified_from_answered_batches(
     return kept, conflicts
 
 
+def _record_period(doc: DocumentInput) -> tuple[date | None, str | None]:
+    """Period end and form type of the stored record, handed to the period guard."""
+    meta = doc.metadata
+    return (None, None) if meta is None else (meta.period_of_report, meta.form_type)
+
+
+def _substantive_rejections(
+    batch_rejected: list[RejectedField], answered_paths: set[str]
+) -> list[RejectedField]:
+    """Rejections that carry a verdict, as opposed to a refusal or a plain missing-field note.
+
+    A refusal or "Missing required field" note for a field another part of the document
+    answered is noise; everything else (a value that failed verification) stays so that the
+    field is reviewed instead of silently taking the other part's value.
+    """
+    kept = [
+        r
+        for r in batch_rejected
+        if r.field_path not in answered_paths
+        or (
+            r.reason_code != ReasonCode.LLM_REFUSED
+            and not r.reason_detail.startswith("Missing required field ")
+        )
+    ]
+    substantive = {
+        r.field_path for r in kept if not r.reason_detail.startswith("Missing required field ")
+    }
+    return [
+        r
+        for r in kept
+        if r.field_path not in substantive
+        or not r.reason_detail.startswith("Missing required field ")
+    ]
+
+
+def _select_by_period(
+    fields: list[VerifiedField],
+    pages: dict[int, ParsedPage],
+    period: DocumentPeriod,
+) -> VerifiedField | None:
+    """Pick one of several verified, disagreeing values by how firmly each is pinned.
+
+    Every candidate has passed the period guard. Among them the one whose cited cell names the
+    report period by a full date, in the table's total column, outranks the others; a tie
+    between different values is not resolved, and nothing here asks a model.
+    """
+    if not period.known:
+        return None
+    ranked: list[tuple[tuple[int, int], VerifiedField]] = []
+    for field in fields:
+        page = pages.get(field.page_num)
+        if page is None:
+            return None
+        judgement = judge_citation(page, field.token_ids, period)
+        if judgement.problem is not None:
+            return None
+        ranked.append((judgement.rank.key(), field))
+    best = max(rank for rank, _field in ranked)
+    top = sorted(
+        (field for rank, field in ranked if rank == best),
+        key=lambda f: (f.page_num, f.token_ids),
+    )
+    if any(_value_identity(f) != _value_identity(top[0]) for f in top[1:]):
+        return None
+    return top[0]
+
+
+def _value_identity(field: VerifiedField) -> tuple[object, ...]:
+    return (field.value_normalized, field.value_type, field.currency, field.scale_factor)
+
+
 def _extract_whole_document(
     doc: DocumentInput,
     *,
@@ -387,6 +457,10 @@ def _extract_whole_document(
 
     batch_verified: list[VerifiedField] = []
     batch_rejected: list[RejectedField] = []
+    pages = {page.page_num: page for page in parsed_doc.pages}
+    record_end, record_form = _record_period(doc)
+    doc_period = document_period(parsed_doc, period_end=record_end, form_type=record_form)
+    period_paths_all = _period_paths(doc_type_spec)
     provider_unavailable = False
     for index, messages in enumerate(batches):
         key = f"{run_id}:{doc.doc_id}:{doc_type_spec.schema_version}"
@@ -425,9 +499,16 @@ def _extract_whole_document(
             # Fields verified by earlier answered batches survive the failure of a later one.
             kept, kept_conflicts = _verified_from_answered_batches(batch_verified)
             answered = {f.field_path for f in kept} | {c.field_path for c in kept_conflicts}
+            # A value an answered batch proposed and the checks refused still counts against
+            # the field, as it does when every batch answers.
+            earlier = _substantive_rejections(batch_rejected, answered)
             verified_fields, rejected_fields = _reconcile_outcome_fields(
                 kept,
-                [*kept_conflicts, *(r for r in rejected_fields if r.field_path not in answered)],
+                [
+                    *kept_conflicts,
+                    *earlier,
+                    *(r for r in rejected_fields if r.field_path not in answered),
+                ],
             )
             if verified_fields:
                 doc_status = "partial"
@@ -439,7 +520,6 @@ def _extract_whole_document(
             llm_response.parsed,
             doc_type_spec,
         )
-        pages = {page.page_num: page for page in parsed_doc.pages}
         scale_paths = frozenset(
             field.field_path for field in doc_type_spec.fields if field.supports_scale
         )
@@ -449,6 +529,8 @@ def _extract_whole_document(
             locale_hint=doc.locale_hint,
             scale_field_paths=scale_paths,
             period_field_paths=_period_paths(doc_type_spec),
+            document_period_end=record_end,
+            document_form_type=record_form,
         )
         verified, rejected = _reconcile_outcome_fields(
             report.verified,
@@ -484,72 +566,15 @@ def _extract_whole_document(
                 (f.value_normalized, f.value_type, f.currency, f.scale_factor) != identity
                 for f in fields[1:]
             ):
-                # Selection is restricted to verified candidates and their cited context.
-                contexts = []
-                for number, field in enumerate(fields, 1):
-                    page = pages[field.page_num]
-                    positions = [
-                        i
-                        for i, token in enumerate(page.tokens)
-                        if token.token_id in field.token_ids
-                    ]
-                    if not positions:
-                        continue
-                    start = max(0, min(positions) - 30)
-                    end = min(len(page.tokens), max(positions) + 31)
-                    context = " ".join(t.text for t in page.tokens[start:end])
-                    page_start = " ".join(t.text for t in page.tokens[:100])
-                    contexts.append(
-                        f"Candidate {number}: value={field.value_raw!r}; page={field.page_num}; "
-                        f"page start: {page_start}; surrounding text: {context}"
-                    )
-                selection_text = "\n".join(contexts)
-                selected: int | None = None
-                if (
-                    len(fields) <= 20
-                    and len(contexts) == len(fields)
-                    and len(selection_text) <= 30000
-                ):
-                    selection_request: LLMRequest[_CandidateSelection] = LLMRequest(
-                        provider=resolved_provider,
-                        model=resolved_model,
-                        messages=[
-                            Message(role="system", content=doc_type_spec.system_prompt),
-                            Message(
-                                role="user",
-                                content=(
-                                    f"Choose the candidate for {path!r} using the document "
-                                    "instructions and evidence. Return the 1-based "
-                                    "candidate_index, "
-                                    "or null if the correct choice is ambiguous.\n" + selection_text
-                                ),
-                            ),
-                        ],
-                        response_schema=_CandidateSelection,
-                        temperature=0,
-                        max_tokens=settings.extract_max_tokens,
-                        timeout_s=settings.extract_timeout_s,
-                        max_retries=settings.extract_max_retries,
-                        caller_service="extract",
-                        run_id=run_id,
-                        idempotency_key=(
-                            f"{run_id}:{doc.doc_id}:{doc_type_spec.schema_version}:selection:"
-                            + hashlib.sha256(selection_text.encode()).hexdigest()
-                        ),
-                    )
-                    try:
-                        selection = call_structured(selection_request, settings=llm_settings)
-                    except _HANDLED_PROVIDER_ERRORS as exc:
-                        token_input += exc.input_tokens or 0
-                        token_output += exc.output_tokens or 0
-                    else:
-                        token_input += selection.usage.input_tokens
-                        token_output += selection.usage.output_tokens
-                        cost_usd += selection.usage.estimated_cost_usd
-                        if isinstance(selection.parsed, _CandidateSelection):
-                            selected = selection.parsed.candidate_index
-                if selected is not None and 1 <= selected <= len(fields):
-                    verified_fields.append(fields[selected - 1])
+                # Disagreeing verified values are settled by the period each one cites, never by
+                # asking a model; what that cannot settle goes to review.
+                selected = (
+                    _select_by_period(fields, pages, doc_period)
+                    if path in period_paths_all
+                    else None
+                )
+                if selected is not None:
+                    verified_fields.append(selected)
                 else:
                     conflicts.append(
                         RejectedField(
@@ -560,26 +585,7 @@ def _extract_whole_document(
                     )
             else:
                 verified_fields.append(first)
-        rejected_fields = [
-            r
-            for r in batch_rejected
-            if r.field_path not in by_path
-            or (
-                r.reason_code != ReasonCode.LLM_REFUSED
-                and not r.reason_detail.startswith("Missing required field ")
-            )
-        ]
-        substantive_paths = {
-            r.field_path
-            for r in rejected_fields
-            if not r.reason_detail.startswith("Missing required field ")
-        }
-        rejected_fields = [
-            r
-            for r in rejected_fields
-            if r.field_path not in substantive_paths
-            or not r.reason_detail.startswith("Missing required field ")
-        ]
+        rejected_fields = _substantive_rejections(batch_rejected, set(by_path))
         verified_fields, rejected_fields = _reconcile_outcome_fields(
             verified_fields,
             [*rejected_fields, *conflicts],
@@ -670,6 +676,7 @@ def _extract_in_chunks(
     extra_secrets = collect_secret_values(settings)
     known_paths = frozenset(f.field_path for f in doc_type_spec.fields)
     scale_paths = frozenset(f.field_path for f in doc_type_spec.fields if f.supports_scale)
+    record_end, record_form = _record_period(doc)
     unresolved = list(doc_type_spec.fields)
     results: list[ChunkResult] = []
     token_input = 0
@@ -763,6 +770,8 @@ def _extract_in_chunks(
                 locale_hint=doc.locale_hint,
                 scale_field_paths=scale_paths,
                 period_field_paths=_period_paths(doc_type_spec),
+                document_period_end=record_end,
+                document_form_type=record_form,
             )
             verified, rejected = _reconcile_outcome_fields(
                 report.verified, [*schema_rejected, *report.rejected]
