@@ -168,8 +168,8 @@ def _insert_quarantined_records(
             batch_id,
             item.source_row_num,
             item.reason_code,
-            item.reason_detail,
-            json.dumps(item.raw_payload, ensure_ascii=False),
+            item.reason_detail.replace("\x00", "\\u0000"),
+            json.dumps(item.raw_payload, ensure_ascii=False, allow_nan=False),
             now,
         )
         for item in quarantined
