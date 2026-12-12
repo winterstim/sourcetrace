@@ -664,15 +664,20 @@ def completed_doc_keys(
 
     Only runs by this extractor under this guard version count: a guard change must
     re-extract, and runs recorded before guard versions existed (NULL) never match.
+    A document with a pending stale-citation review item does not count either, since
+    revalidation sent those values back to be extracted again.
     """
     if not doc_ids:
         return set()
     with get_connection("extract", settings=settings) as conn:
         rows = conn.execute(
-            "SELECT DISTINCT doc_id, schema_version FROM extract.extraction_runs "
-            "WHERE doc_id = ANY(%s) AND extractor_id = %s AND status = 'completed' "
-            "AND guard_version = %s",
-            (list(doc_ids), extractor_id, guard_version),
+            "SELECT DISTINCT r.doc_id, r.schema_version FROM extract.extraction_runs r "
+            "WHERE r.doc_id = ANY(%s) AND r.extractor_id = %s AND r.status = 'completed' "
+            "AND r.guard_version = %s "
+            "AND NOT EXISTS (SELECT 1 FROM extract.review_queue q "
+            "WHERE q.doc_id = r.doc_id AND q.schema_version = r.schema_version "
+            "AND q.status = 'pending' AND q.reason_code = %s)",
+            (list(doc_ids), extractor_id, guard_version, ReasonCode.CITATION_STALE.value),
         ).fetchall()
     return {(str(row[0]).strip(), str(row[1])) for row in rows}
 

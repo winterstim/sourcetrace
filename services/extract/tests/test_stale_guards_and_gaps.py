@@ -559,3 +559,24 @@ def test_the_breaker_failure_streak_is_reset_before_every_document(
     monkeypatch.setattr("extract.runner.reset_failure_streaks", lambda: events.append("reset"))
     run_extract(doc_ids=[first.doc_id, second.doc_id], settings=clean_extract_env)
     assert events == ["reset", "extract", "reset", "extract"]
+
+
+def test_a_document_with_stale_citations_is_extracted_again_not_skipped(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    doc = _seed_real_doc(clean_extract_env, seed_docs)
+    _completed_run(clean_extract_env, doc, guard=GUARD_VERSION)
+    _db(clean_extract_env, "UPDATE extract.citations SET token_ids = ARRAY['p1_t0003']")
+    assert revalidate_verified(settings=clean_extract_env).values_stale == 1
+    seen: list[str] = []
+
+    def fake(d: DocumentInput, **_: object) -> DocumentExtractionOutcome:
+        seen.append(d.doc_id)
+        return _sample_outcome(d.doc_id, verified=[_verified_vendor()], rejected=[])
+
+    monkeypatch.setattr("extract.runner.extract_document", fake)
+    summary = run_extract(doc_ids=[doc.doc_id], settings=clean_extract_env)
+    assert seen == [doc.doc_id]
+    assert summary.docs_skipped == 0
