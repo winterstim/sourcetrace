@@ -22,7 +22,7 @@ from core_verify import (
 from core_verify.scale import citation_scope
 from extract.config import ExtractSettings
 from extract.doc_types import UnknownDocTypeError, get_doc_type
-from extract.engine import extract_document, parse_verified_document
+from extract.engine import extract_document, parse_verified_document, record_period
 from extract.errors import ExtractInputError
 from extract.models import (
     DocumentExtractionOutcome,
@@ -561,6 +561,7 @@ def revalidate_verified(
                 html_page_max_chars=resolved.extract_html_page_max_chars,
             )
             with_citation = [v for v in values if v.page_num is not None]
+            record_end, record_form = record_period(document)
             report = verify_extraction_with_scale_guard(
                 parsed_doc,
                 [_stored_candidate(parsed_doc, v) for v in with_citation],
@@ -569,6 +570,8 @@ def revalidate_verified(
                 period_field_paths=[f.field_path for f in spec.fields if f.latest_period_only],
                 total_field_paths=[f.field_path for f in spec.fields if f.consolidated_total],
                 field_labels=spec.field_labels(),
+                document_period_end=record_end,
+                document_form_type=record_form,
             )
         except (DocumentParseError, UnknownDocTypeError, ExtractInputError, OSError) as exc:
             summary.docs_failed += 1

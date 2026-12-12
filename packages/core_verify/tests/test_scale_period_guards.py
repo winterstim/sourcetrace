@@ -413,14 +413,14 @@ def test_quarterly_column_is_rejected_when_annual_exists(tmp_path: Path) -> None
     assert not ok and "quarterly" in detail
 
 
-def test_headerless_table_accepts_only_first_value_column(tmp_path: Path) -> None:
+def test_headerless_table_has_no_usable_column(tmp_path: Path) -> None:
     row = "<tr><td>Cash</td><td>77</td><td>60</td></tr>"
     doc = _parse(tmp_path, _income("", row))
     page = doc.pages[0]
     mk = lambda v: _candidate(  # noqa: E731
         page, v, value=v, scale_phrase="in millions", scale_factor=1_000_000
     )
-    assert _verify(doc, mk("77"), periods=True)[0]
+    assert not _verify(doc, mk("77"), periods=True)[0]
     assert not _verify(doc, mk("60"), periods=True)[0]
 
 
@@ -514,7 +514,10 @@ def test_prescaled_value_verifies_and_is_stored_like_the_unscaled_answer(tmp_pat
 
 
 def test_prescaled_value_with_decimals_and_currency_symbol(tmp_path: Path) -> None:
-    doc = _parse(tmp_path, _income("", "<tr><td>Cash</td><td>$</td><td>584,069</td></tr>"))
+    doc = _parse(
+        tmp_path,
+        _income(_YEARS, "<tr><td>Cash</td><td>$</td><td>584,069</td><td>$</td><td>1</td></tr>"),
+    )
     page = doc.pages[0]
     report = _scaled_report(
         doc, _candidate(page, "$ 584,069", value="584069000000.00", **_MILLIONS)

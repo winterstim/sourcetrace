@@ -1,4 +1,5 @@
 import io
+import re
 import warnings
 from pathlib import Path
 from typing import Literal
@@ -6,7 +7,7 @@ from typing import Literal
 import pdfplumber
 import pymupdf
 import pytesseract
-from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 from pdfminer.psexceptions import PSException
 from PIL import Image, ImageDraw
 
@@ -551,6 +552,84 @@ def _token_layouts(
     return out
 
 
+_STYLE_RE = re.compile(r"\s*([a-z-]+)\s*:\s*([^;]*)", re.IGNORECASE)
+_WHITE_RE = re.compile(
+    r"^(?:#fff(?:fff)?|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))\b", re.IGNORECASE
+)
+_ZERO_SIZE_RE = re.compile(r"^0(?:\.0+)?(?:px|pt|em|rem|%|)$", re.IGNORECASE)
+_FAR_NEGATIVE_RE = re.compile(r"^-\s*(\d{3,})(?:\.\d+)?(?:px|pt|em|rem|ex|%|in|cm|mm|)$")
+_VISUALLY_HIDDEN_CLASS_RE = re.compile(r"hidden|sr-only|visually|offscreen", re.IGNORECASE)
+_HIDDEN_TAGS = frozenset({"ix:header", "ix:hidden"})
+
+
+def _style_of(tag: Tag) -> dict[str, str]:
+    style = tag.attrs.get("style") if tag.attrs else None
+    if not isinstance(style, str):
+        return {}
+    return {k.casefold(): v.strip().casefold() for k, v in _STYLE_RE.findall(style)}
+
+
+def _has_dark_background(tag: Tag) -> bool:
+    """Whether the tag or an ancestor paints a background that is not white."""
+    node: Tag | None = tag
+    while node is not None and isinstance(node, Tag):
+        style = _style_of(node)
+        for key in ("background", "background-color"):
+            value = style.get(key, "")
+            if (
+                value
+                and not value.startswith(("none", "transparent"))
+                and not _WHITE_RE.match(value.split()[0] if value.split() else value)
+            ):
+                return True
+        bgcolor = node.attrs.get("bgcolor") if node.attrs else None
+        if isinstance(bgcolor, str) and bgcolor.strip() and not _WHITE_RE.match(bgcolor.strip()):
+            return True
+        node = node.parent if isinstance(node.parent, Tag) else None
+    return False
+
+
+def _is_hidden(tag: Tag) -> bool:
+    """Whether a reader of the page could not see the content of ``tag``."""
+    if tag.name in _HIDDEN_TAGS:
+        return True
+    if not tag.attrs:
+        return False
+    style = _style_of(tag)
+    display = style.get("display", "")
+    visibility = style.get("visibility", "")
+    hidden_by_style = (
+        display.startswith("none")
+        or visibility.startswith(("hidden", "collapse"))
+        or bool(_ZERO_SIZE_RE.match(style.get("font-size", "x")))
+        or style.get("opacity", "") == "0"
+        or (style.get("max-height", "") == "0" and style.get("overflow", "").startswith("hidden"))
+    )
+    if not hidden_by_style and style.get("position", "").startswith(("absolute", "fixed")):
+        hidden_by_style = any(
+            _FAR_NEGATIVE_RE.match(style.get(k, "")) for k in ("left", "top", "right", "bottom")
+        )
+    if not hidden_by_style and _FAR_NEGATIVE_RE.match(style.get("text-indent", "")):
+        hidden_by_style = True
+    if not hidden_by_style and _WHITE_RE.match(style.get("color", "")):
+        hidden_by_style = not _has_dark_background(tag)
+    if hidden_by_style or "hidden" in tag.attrs:
+        return True
+    if str(tag.attrs.get("aria-hidden", "")).casefold() == "true":
+        classes = " ".join(tag.attrs.get("class") or [])
+        return bool(_VISUALLY_HIDDEN_CLASS_RE.search(classes)) or style.get("clip", "") != ""
+    return False
+
+
+def drop_hidden_content(soup: BeautifulSoup) -> None:
+    """Remove what a reader never sees (display:none, hidden attributes, off-screen or white
+    text, inline-XBRL header blocks) so that no figure is cited from it."""
+    hidden = [tag for tag in soup.find_all(True) if _is_hidden(tag)]
+    for tag in hidden:
+        if not tag.decomposed:
+            tag.decompose()
+
+
 def _parse_html(
     file_path: Path,
     doc_id: str,
@@ -567,6 +646,7 @@ def _parse_html(
 
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
+    drop_hidden_content(soup)
 
     sub_pages = split_html_pages(soup, html_page_max_chars)
     if sub_pages is None:

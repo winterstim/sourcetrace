@@ -34,8 +34,8 @@ def is_prose_citation(page: ParsedPage, cited: list[int]) -> bool:
     return not any(layout.start <= i < layout.end for layout in layouts for i in numeric)
 
 
-def sentence_of(page: ParsedPage, first: int) -> str:
-    """The sentence around the token at ``first``: text before it and after it."""
+def sentence_parts(page: ParsedPage, first: int) -> tuple[str, str]:
+    """The sentence around the token at ``first``: the text before it and the text after it."""
     texts = [token.text for token in page.tokens]
     before = " ".join(texts[max(0, first - _BEFORE_TOKENS) : first])
     after = " ".join(texts[first : first + _AFTER_TOKENS])
@@ -45,6 +45,12 @@ def sentence_of(page: ParsedPage, first: int) -> str:
     end = _SENTENCE_END_RE.search(after)
     if end:
         after = after[: end.start() + 1]
+    return before, after
+
+
+def sentence_of(page: ParsedPage, first: int) -> str:
+    """The sentence around the token at ``first``: text before it and after it."""
+    before, after = sentence_parts(page, first)
     return f"{before} {after}"
 
 
