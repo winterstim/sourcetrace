@@ -16,7 +16,7 @@ _FACTS_SQL = """
     SELECT f.extraction_id, f.doc_id, f.doc_type, f.field_path, f.value_raw, f.value_normalized,
            f.currency, f.citation_id, f.page_num, f.bbox_norm, f.match_method, f.match_score,
            f.image_path, f.verified_at, ve.provenance, ve.provenance_detail,
-           d.mime_type, d.form_type, c.bbox_precision
+           d.mime_type, d.form_type, c.bbox_precision, ve.guard_version
     FROM report.v_verified_facts AS f
     JOIN extract.verified_extractions AS ve ON ve.extraction_id = f.extraction_id
     JOIN ingest_docs.documents AS d ON d.doc_id = f.doc_id
@@ -82,6 +82,7 @@ def _fact_from_row(row: tuple[Any, ...]) -> Fact:
         mime_type=None if row[16] is None else str(row[16]),
         form_type=None if row[17] is None or not str(row[17]).strip() else str(row[17]).strip(),
         citation_precision=None if row[18] is None else str(row[18]),
+        guard_version=None if row[19] is None else str(row[19]),
     )
 
 

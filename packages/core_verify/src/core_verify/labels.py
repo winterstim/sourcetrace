@@ -48,7 +48,16 @@ _ELIMINATION_RE = re.compile(r"\b(?:eliminations?|inter-?segment)\b")
 _PROSE_COPULA_RE = re.compile(
     r"(?:was|were|is|are|of|totaled|totalled|totaling|totalling|amounted to|amounting to)"
 )
-_PROSE_PERIOD_CLAUSE_RE = re.compile(r"^(?:for|during)\s+the\b.{0,60}?\b(?:ended|ending)\b")
+# Words that make up the name of a reporting period ("the three months ended", "the fiscal year
+# then ended"); the period clause of a sentence may hold nothing else.
+_PERIOD_WORDS = (
+    r"fiscal|financial|calendar|full|quarterly|quarters?|years?|months?|weeks?|days?|period|half"
+    r"|first|second|third|fourth|three|six|nine|twelve|thirteen|fourteen|fifty-two|fifty-three"
+    r"|twenty-six|thirty-nine|then|\d+(?:-(?:week|month|day))?|q[1-4]|fy\d*"
+)
+_PROSE_PERIOD_CLAUSE_RE = re.compile(
+    rf"^(?:for|during)\s+the\s+(?:(?:{_PERIOD_WORDS})\s+){{0,8}}(?:ended|ending)\b"
+)
 _PROSE_PASSIVE_RE = re.compile(r"^(?:was|were|is|are|had been|has been|have been|being)\s+\w+")
 _PROSE_SCALE_WORD_RE = re.compile(r"^(?:thousand|million|billion|trillion)s?[.,;:)]*$")
 _PROSE_CHANGE_RE = re.compile(
@@ -370,8 +379,37 @@ _TAIL_COMPARISON_RE = re.compile(
 _TAIL_PLAIN_RE = re.compile(
     r"^(?:in (?:line with|accordance with|total|the aggregate|aggregate)|for the (?:full )?year)\b"
 )
+# A statement about the whole entity that begins like a scope ("from continuing operations").
+_TAIL_WHOLE_RE = re.compile(
+    r"^(?:from (?:(?:our|its|the group'?s?|the entity'?s?) )?"
+    r"(?:continuing |consolidated |total |combined )?operations"
+    r"|on an? (?:consolidated|gaap|u\.s\. gaap|ifrs|reported|total|combined|worldwide|global"
+    r"|gaap and ifrs|reported gaap) basis"
+    r"|in the aggregate|on an? (?:full[- ]year|year[- ]over[- ]year) basis)$"
+)
 _TAIL_PERIOD_FILLER = frozenset(
-    {"in", "for", "at", "by", "within", "the", "year", "ended", "period", "of", "and"}
+    {
+        *("in", "for", "at", "by", "within", "the", "year", "ended", "period", "of", "and"),
+        *("from", "than", "over", "to", "ago", "last", "prior", "previous", "same", "current"),
+        *("corresponding", "comparable", "preceding", "respectively", "ending", "then", "a"),
+        *("quarter", "quarters", "quarterly", "fiscal", "financial", "calendar", "full", "half"),
+        *("first", "second", "third", "fourth", "month", "months", "week", "weeks", "years"),
+        *("day", "days", "thirteen", "twelve", "fifty-two", "fifty-three", "three", "six", "nine"),
+        *("thousand", "million", "billion", "trillion", "millions", "billions", "thousands"),
+    }
+)
+_TAIL_NUMBER_RE = re.compile(r"^[$\u20ac\u00a3]?\(?\d[\d,.]*\)?%?$|^q[1-4]$|^fy\d{2,4}$")
+# Words that name a part of the reporting entity, wherever they stand in the tail.
+_TAIL_PART_RE = re.compile(
+    r"segments?\b|subsidiar|\bdivisions?\b|\bregions?\b|geograph"
+    r"|\bcontribut\w*\s+(?:about |approximately |roughly )?[$\u20ac\u00a3]?\d"
+)
+# "(see Note 3 for revenue by segment)" points elsewhere; it does not limit the amount.
+_TAIL_CROSS_REFERENCE_RE = re.compile(r"\((?:see|refer to|for (?:more|further|additional))[^)]*\)")
+# "which includes revenue from our subsidiaries" says the amount is the sum of them all.
+_TAIL_WHOLE_SUBSIDIARIES_RE = re.compile(
+    r"\b(?:which |that )?(?:includes?|including|consolidates?)\b[^,;()]{0,40}?"
+    r"\b(?:our|its|all|the group'?s?)\s+(?:consolidated\s+)?subsidiaries\b"
 )
 
 
@@ -392,9 +430,39 @@ def _tail_scope_problem(rest: str) -> str | None:
         return None
     if _TAIL_COMPARISON_RE.match(clause) or _TAIL_PLAIN_RE.match(clause):
         return None
-    if all(word in _TAIL_PERIOD_FILLER for word in clause.split()):
+    if _TAIL_WHOLE_RE.match(clause):
+        return None
+    if all(_is_period_word(word) for word in clause.split()):
         return None
     return f"the amount is limited by {clause!r} after it"
+
+
+def _is_period_word(word: str) -> bool:
+    plain = word.strip(".,;:()")
+    return not plain or plain in _TAIL_PERIOD_FILLER or bool(_TAIL_NUMBER_RE.match(plain))
+
+
+_TAIL_OTHER_PERIOD_RE = re.compile(
+    r"\b(?:for|in|during)\s+(?:the\s+)?(?:(?:fiscal|financial|calendar)\s+)?(?:years?\s+)?(?:19|20)\d{2}\b"
+)
+
+
+def _other_period(tail: str, rest: str) -> str | None:
+    """Why a second period after the period the amount is stated for limits it, or None."""
+    text = " ".join(unicodedata.normalize("NFKC", tail).casefold().split()).lstrip(" ,;:")
+    if _PROSE_PERIOD_CLAUSE_RE.match(text) is None:
+        return None
+    found = _TAIL_OTHER_PERIOD_RE.match(rest)
+    return None if found is None else f"the amount is limited by {found.group(0)!r} after it"
+
+
+def _tail_part_problem(rest: str) -> str | None:
+    """Why the tail names a part of the entity anywhere in it, in brackets or after a dash too."""
+    text = _TAIL_CROSS_REFERENCE_RE.sub(" ", _TAIL_WHOLE_SUBSIDIARIES_RE.sub(" ", rest))
+    found = _TAIL_PART_RE.search(text)
+    if found is None:
+        return None
+    return f"the amount is limited by {found.group(0).strip()!r} named after it"
 
 
 def prose_tail_problem(sentence: str, tail: str, labels: FieldLabels) -> str | None:
@@ -403,7 +471,7 @@ def prose_tail_problem(sentence: str, tail: str, labels: FieldLabels) -> str | N
     if denied is not None:
         return f"the sentence says {denied!r}, so this is not the reported figure"
     rest = _strip_dated_clauses(tail)
-    scoped = _tail_scope_problem(rest)
+    scoped = _tail_scope_problem(rest) or _tail_part_problem(rest) or _other_period(tail, rest)
     return ScopeProblem(scoped) if scoped is not None else None
 
 

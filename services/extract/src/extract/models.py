@@ -235,6 +235,8 @@ class RevalidationSummary:
     docs_checked: int = 0
     docs_failed: int = 0
     docs_skipped: int = 0
+    values_total: int = 0
+    values_skipped: int = 0
     values_checked: int = 0
     values_kept: int = 0
     values_demoted: int = 0

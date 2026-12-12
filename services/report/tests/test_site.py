@@ -69,7 +69,7 @@ def test_index_has_every_section_and_no_upload(built: tuple[Path, str]) -> None:
     html = (site / "index.html").read_text()
     for section in ("first-screen", "documents", "benchmark", "review-queue", "connect"):
         assert f'id="{section}"' in html
-    assert "verified values" in html
+    assert "values verified under the current rules" in html
     assert 'class="hit"' in html
     assert "curl -X POST" in html and "document.verified" in html
     assert 'type="file"' not in html and "<form" not in html

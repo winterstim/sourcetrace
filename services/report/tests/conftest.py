@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 from psycopg import sql
 from pydantic import SecretStr
 
+from core_verify import GUARD_VERSION
 from report.config import ReportSettings
 from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
@@ -175,13 +176,14 @@ class Seeder:
         cited: bool = True,
         normalized: object = None,
         currency: str | None = None,
+        guard: str | None = GUARD_VERSION,
     ) -> UUID:
         extraction_id = uuid4()
         self._exec(
             "INSERT INTO extract.verified_extractions (extraction_id, doc_run_id, doc_id, "
             "doc_type, schema_version, field_path, value_raw, value_normalized, value_type, "
-            "currency) "
-            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', %s)",
+            "currency, guard_version) "
+            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', %s, %s)",
             (
                 extraction_id,
                 self.doc_runs[doc_id],
@@ -190,6 +192,7 @@ class Seeder:
                 value_raw,
                 json.dumps(value_raw if normalized is None else normalized),
                 currency,
+                guard,
             ),
         )
         if cited:

@@ -187,6 +187,43 @@ def parse_months(text: str) -> frozenset[int]:
     return frozenset(found)
 
 
+_FISCAL_YEAR_END_RE = re.compile(
+    rf"\bfiscal\s+years?\s+(?:ended|ending|end(?:s)?\s+on)\s+(?:on\s+)?(?P<mon>{_MONTH})\s*\d{{1,2}}\b",
+    re.IGNORECASE,
+)
+_DAY_TOLERANCE = 6
+
+
+def stated_fiscal_year_end_month(parsed_doc: ParsedDocument) -> int | None:
+    """The month a document says its fiscal year ends in ("the fiscal year ended January 26,
+    2025"), or None when it names none or names two different months."""
+    months: set[int] = set()
+    for page in parsed_doc.pages:
+        for found in _FISCAL_YEAR_END_RE.finditer(" ".join(page.text.split())):
+            month = MONTHS.get(found.group("mon")[:3].lower())
+            if month is not None:
+                months.add(month)
+    return months.pop() if len(months) == 1 else None
+
+
+def fiscal_quarter_end(quarter: int, fiscal_year: int, year_end_month: int) -> tuple[int, int]:
+    """(year, month) in which fiscal quarter ``quarter`` of fiscal year ``fiscal_year`` ends,
+    for a fiscal year named by the calendar year it ends in and ending in ``year_end_month``."""
+    index = fiscal_year * 12 + (year_end_month - 1) - 3 * (4 - quarter)
+    return index // 12, index % 12 + 1
+
+
+def ends_in(period_end: date, year: int, month: int) -> bool:
+    """Whether a period ending ``period_end`` ends in the given month; a 52/53-week year that
+    ends in the first days of the next month still ends in the month before."""
+    if (period_end.year, period_end.month) == (year, month):
+        return True
+    if period_end.day > _DAY_TOLERANCE:
+        return False
+    previous = period_end.year * 12 + period_end.month - 2
+    return (previous // 12, previous % 12 + 1) == (year, month)
+
+
 def quarter_label(text: str) -> tuple[int, int] | None:
     """(quarter, year) of a lone "Q3 FY26" style label, or None when there is not exactly one."""
     found = {(int(m.group(1)), int(m.group(2))) for m in _QUARTER_LABEL_RE.finditer(text)}
@@ -237,6 +274,9 @@ class DocumentPeriod:
     end: date | None = None
     form: str | None = None
     consistent: bool = True
+    # Month (1-12) in which the fiscal year ends, when the document or the record of an annual
+    # report says so; None when it is not known.
+    fiscal_year_end_month: int | None = None
 
     @property
     def known(self) -> bool:
@@ -344,10 +384,14 @@ def document_period(
         consistent = False
     if meta_form is not None and cover_form is not None and meta_form != cover_form:
         consistent = False
+    end = period_end or cover_end
+    form = meta_form or cover_form
+    # An annual report ends in the month its fiscal year ends; any report may say so in words.
+    year_end_month = end.month if form == "K" and end is not None else None
+    if year_end_month is None:
+        year_end_month = stated_fiscal_year_end_month(parsed_doc)
     return DocumentPeriod(
-        end=period_end or cover_end,
-        form=meta_form or cover_form,
-        consistent=consistent,
+        end=end, form=form, consistent=consistent, fiscal_year_end_month=year_end_month
     )
 
 

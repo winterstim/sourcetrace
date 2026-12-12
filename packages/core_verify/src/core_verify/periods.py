@@ -14,6 +14,7 @@ carry a matching period phrase of their own. Pages with tables but no recorded g
 import re
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from datetime import date
 
 from core_verify.models import (
     FieldCandidate,
@@ -29,6 +30,8 @@ from core_verify.period_dates import (
     PartialDate,
     Span,
     document_period,
+    ends_in,
+    fiscal_quarter_end,
     has_column_labels,
     has_period_text,
     is_scale_or_unit_note,
@@ -389,10 +392,45 @@ def _segment_problem(
 _CAPTION_BREAK_RE = re.compile(r"[.!?][\"')]*\s+(?=[A-Z(\[$])")
 
 
+_CAPTION_NOTE_WORDS = 8
+_CAPTION_KEYWORD_RE = re.compile(
+    r"\b(?:ended|ending|as\s+of|fiscal|years?|months?|quarters?|weeks?)\b", re.IGNORECASE
+)
+_NOT_HEADING_WORDS = frozenset(
+    {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with"}
+)
+_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'\u2019-]*")
+
+
+def _is_note(sentence: str) -> bool:
+    """A few words that name no period, such as "(Unaudited)" or "Amounts in millions"."""
+    return (
+        len(sentence.split()) <= _CAPTION_NOTE_WORDS
+        and _CAPTION_KEYWORD_RE.search(sentence) is None
+    )
+
+
+def _is_heading(sentence: str) -> bool:
+    """Whether a sentence is a title ("Three Months Ended September 30, 2025"), not a statement."""
+    words = [w for w in _WORD_RE.findall(sentence) if w.casefold() not in _NOT_HEADING_WORDS]
+    return bool(words) and all(w[0].isupper() for w in words)
+
+
 def _nearest_caption(text: str) -> str:
-    """The last sentence of the words above a table: what captions it, not the paragraph before."""
+    """The last sentence of the words above a table: what captions it, not the paragraph before.
+
+    A title and the note under it ("Three Months Ended September 30, 2025. (Unaudited)") are one
+    caption: a note of a few words that names no period does not cut the title off.
+    """
     breaks = list(_CAPTION_BREAK_RE.finditer(text))
-    return text[breaks[-1].end() :] if breaks else text
+    while breaks:
+        last = breaks[-1]
+        before = text[(breaks[-2].end() if len(breaks) > 1 else 0) : last.start() + 1]
+        if _is_note(text[last.end() :]) and _is_heading(before):
+            breaks.pop()
+            continue
+        return text[last.end() :]
+    return text
 
 
 def _caption_span(page: ParsedPage | None, layout: TableLayout) -> Span:
@@ -557,6 +595,16 @@ def _judge_cell(
         cited_date = own_section.dates[0]
     quarter_ok = False
     if cited_date is None and not col_span.dates and own_section is None:
+        siblings = [
+            quarter_label(
+                " ".join(
+                    _header_labels(
+                        table, layout, hdr, row_i, vc, value_cells.index(vc), n_values
+                    ).covering
+                )
+            )
+            for vc in value_cells
+        ]
         label = quarter_label(" ".join(labels.covering))
         if (
             label is not None
@@ -564,9 +612,11 @@ def _judge_cell(
             and doc.known
             and doc.end is not None
             and doc.expected_months == 3
-            and label[0] == (doc.end.month - 1) // 3 + 1
+            and _fiscal_quarter_is_current(
+                label, [s for s in siblings if s is not None], doc.end, doc.fiscal_year_end_month
+            )
         ):
-            cited_date = PartialDate(label[1])
+            cited_date = PartialDate(doc.end.year)
             col_span = Span(dates=(cited_date,), months=frozenset({3}))
             quarter_ok = True
     months = set(col_span.months)
@@ -652,6 +702,35 @@ def _judge_cell(
         if _QUARTER_RE.search(scope_text) or _PARTIAL_PERIOD_RE.search(scope_text):
             return Judgement("the table is quarterly while the report covers a year")
     return Judgement(None, CellRank(full_date=cited_date.is_full(), total_column=True))
+
+
+def _fiscal_quarter_is_current(
+    label: tuple[int, int],
+    siblings: list[tuple[int, int]],
+    period_end: date,
+    year_end_month: int | None,
+) -> bool:
+    """Whether a quarter label ("Q3 FY26") names the quarter that ends the report.
+
+    The fiscal year is named by the calendar year it ends in. With the month the fiscal year
+    ends in, the label is read directly. Without it, the label is accepted when some fiscal year
+    end makes it end on the report date and puts every other quarter label of the table at or
+    before that date. A quarterly report never covers a fourth quarter.
+    """
+    quarter, year = label
+    if quarter == 4:
+        return False
+    candidates = [year_end_month] if year_end_month is not None else list(range(1, 13))
+    for month in candidates:
+        if not ends_in(period_end, *fiscal_quarter_end(quarter, year, month)):
+            continue
+        if all(
+            fiscal_quarter_end(q, y, month) <= (period_end.year, period_end.month)
+            or ends_in(period_end, *fiscal_quarter_end(q, y, month))
+            for q, y in siblings
+        ):
+            return True
+    return False
 
 
 def _period_problem(

@@ -59,6 +59,7 @@ FACTS_HEADERS = (
     "value_reported",
     "value_number",
     "table_scale",
+    "rechecked",
 )
 
 
@@ -107,6 +108,7 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
                 human.reported,
                 _number(human.amount),
                 human.scale,
+                "n/a" if fact.from_metadata else "yes" if fact.rechecked else "no",
             ]
         )
     facts = Sheet("Verified_Facts", FACTS_HEADERS, facts_rows)
@@ -193,6 +195,9 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
     document_rows = [row for row in facts_rows if row[source_i] == "document"]
     n_values = sum(1 for row in facts_rows if row[FACTS_HEADERS.index("value_count")] == 1)
     n_document = len(document_rows)
+    value_i = FACTS_HEADERS.index("value_count")
+    rechecked_i = FACTS_HEADERS.index("rechecked")
+    n_not_rechecked = sum(1 for row in facts_rows if row[value_i] == 1 and row[rechecked_i] == "no")
     pages = [row[page_i] for row in document_rows]
     n_paged = sum(1 for page in pages if isinstance(page, int) and page >= 1)
     n_exact = sum(1 for row in document_rows if row[highlight_i] == "exact")
@@ -260,6 +265,16 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
             "Review queue backlog",
             sum(row.item_count for row in data.reviews),
             Formula("=SUM(Review_Queue!C:C)"),
+        ),
+        (
+            "Values verified under the current rules",
+            n_values - n_not_rechecked,
+            Formula(f'=COUNTIFS({facts_col["value_count"]},1,{facts_col["rechecked"]},"<>no")'),
+        ),
+        (
+            "Values not rechecked under the current rules",
+            n_not_rechecked,
+            Formula(f'=COUNTIFS({facts_col["value_count"]},1,{facts_col["rechecked"]},"no")'),
         ),
     ]
     if has_bench:

@@ -52,8 +52,12 @@ def compute_metrics(data: ReportData) -> SiteMetrics:
         for row in checked
         if row.conservation_verified and row.source_rows == row.loaded_rows + row.quarantined_rows
     )
+    extractions = {fact.extraction_id for fact in data.facts}
+    current = {fact.extraction_id for fact in data.facts if fact.rechecked}
     return SiteMetrics(
-        verified_values=len({fact.extraction_id for fact in data.facts}),
+        verified_values=len(extractions),
+        rechecked_values=len(current),
+        not_rechecked_values=len(extractions - current),
         documents=len({fact.doc_id for fact in data.facts}),
         citations=cited,
         metadata_values=sum(1 for fact in data.facts if fact.from_metadata),
@@ -143,6 +147,7 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
                 citation_id=fact.citation_id,
                 provenance=fact.provenance,
                 provenance_detail=fact.provenance_detail,
+                rechecked=fact.rechecked,
             )
         )
         if not is_cited(fact):

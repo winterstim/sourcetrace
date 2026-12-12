@@ -3,6 +3,7 @@
 <p><a href="{{ prefix }}index.html">Back to overview</a></p>
 <h1>{{ title }}</h1>
 {% if line_note %}<p class="note">{{ line_note }}</p>{% endif %}
+{% if stale_note %}<p class="note stale">{{ stale_note }}</p>{% endif %}
 <div class="viewer">
   <div class="pages">
   {% for page in pages %}
@@ -25,7 +26,7 @@
     <tbody>
     {% for row in rows %}
       <tr{% if row.anchor %} id="{{ row.id }}"{% endif %}>
-        <td data-label="Field">{% if row.linked %}<a href="#{{ row.id }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}</td>
+        <td data-label="Field">{% if row.linked %}<a href="#{{ row.id }}">{{ row.label }}</a>{% else %}{{ row.label }}{% endif %}{% if row.stale %} <span class="stale">{{ stale_label }}</span>{% endif %}</td>
         <td data-label="Value">{{ row.value }}</td>
         <td data-label="As read"{% if row.reported %} title="As printed in the source: {{ row.raw }}"{% endif %}>{{ row.reported }}</td>
         <td data-label="Page"{% if row.source_detail %} title="{{ row.source_detail }}"{% endif %}>{{ row.page }}{% if row.precision_note %} ({{ row.precision_note }}){% endif %}</td>

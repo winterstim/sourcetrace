@@ -583,6 +583,7 @@ def revalidate_verified(
     documents = {d.doc_id: d for d in fetch_documents_by_ids(resolved, ids, rejected=rejected_docs)}
     summary = RevalidationSummary(dry_run=dry_run)
     summary.docs_failed += len(rejected_docs)
+    summary.values_total = sum(len(stored[doc_id]) for doc_id in ids)
     for doc_id in ids:
         document = documents.get(doc_id)
         if document is None:
@@ -617,15 +618,17 @@ def revalidate_verified(
                 document_period_end=record_end,
                 document_form_type=record_form,
             )
-        except (DocumentParseError, OSError) as exc:
-            # A source file that is gone or unreadable cannot be judged; it must not block a
-            # deploy, so it is skipped and counted apart from real errors.
+        except (FileNotFoundError, NotADirectoryError) as exc:
+            # A source file that is gone cannot be judged. It is skipped and counted apart, with
+            # its values, so the caller can see how much was left unchecked.
             summary.docs_skipped += 1
+            summary.values_skipped += len(values)
             logger.warning(
                 "extract_revalidate_document_skipped", doc_id=doc_id, error=str(exc)[:500]
             )
             continue
-        except (UnknownDocTypeError, ExtractInputError) as exc:
+        except (DocumentParseError, OSError, UnknownDocTypeError, ExtractInputError) as exc:
+            # A source that exists but cannot be read or parsed is a real error.
             summary.docs_failed += 1
             logger.error("extract_revalidate_document_failed", doc_id=doc_id, error=str(exc)[:500])
             continue

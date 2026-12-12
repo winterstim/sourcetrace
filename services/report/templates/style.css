@@ -35,3 +35,6 @@ tr:target td { background: #fff3c4; }
   .values { position: static; overflow-x: auto; }
   .page img, .frame, .pages { width: 100%; max-width: 100%; }
 }
+
+.stale { color: #8a4b00; }
+span.stale { font-size: 0.85em; white-space: nowrap; }

@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from core_verify import GUARD_VERSION
+
 BBox = tuple[float, float, float, float]
 
 # How exactly a highlight sits on its value. "token": the box was measured on the page, so it
@@ -37,6 +39,14 @@ class Fact:
     mime_type: str | None = None
     form_type: str | None = None
     citation_precision: str | None = None
+    # Version of the checks the value last passed; None for a value stored before it was kept.
+    guard_version: str | None = GUARD_VERSION
+
+    @property
+    def rechecked(self) -> bool:
+        """True when the value passed the current guards. A value taken from registry metadata is
+        never judged by the document guards, so it is not held to this."""
+        return self.from_metadata or self.guard_version == GUARD_VERSION
 
     @property
     def bbox_precision(self) -> BBoxPrecision:
@@ -164,6 +174,8 @@ class SiteValue(BaseModel):
     citation_id: str | None
     provenance: str = "document"
     provenance_detail: str | None = None
+    # False when the value was last checked under older rules than the current ones.
+    rechecked: bool = True
 
 
 class SiteRect(BaseModel):
@@ -211,6 +223,10 @@ class SiteMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     verified_values: int
+    # Of the verified values: those that passed the current rules, and those that last passed
+    # under older ones and have not been rechecked since.
+    rechecked_values: int = 0
+    not_rechecked_values: int = 0
     documents: int
     citations: int
     metadata_values: int = 0

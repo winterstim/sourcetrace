@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import get_args
 
 from extract.doc_types import get_doc_type, list_doc_types
-from extract.models import ExtractRunSummary
+from extract.models import ExtractRunSummary, RevalidationSummary
 from extract.runner import (
     get_extract_status,
     revalidate_verified,
@@ -33,6 +33,40 @@ def run_exit_code(summary: ExtractRunSummary) -> int:
     if summary.docs_failed > 0 or unavailable:
         return EXIT_PARTIAL
     return 0
+
+
+# Revalidation must not look green when most of what it was meant to recheck was not rechecked.
+_MAX_SKIPPED_SHARE = 0.5
+
+
+def revalidate_exit_code(summary: RevalidationSummary) -> int:
+    """0 when the stored values were rechecked, 3 when too little of them was.
+
+    Exit 3 means a document failed, nothing was checked although values are stored, or more
+    than half of the stored values sit in documents whose source file is gone.
+    """
+    if summary.docs_failed > 0:
+        return EXIT_PARTIAL
+    if summary.values_total > 0 and summary.docs_checked == 0:
+        return EXIT_PARTIAL
+    if (
+        summary.values_total > 0
+        and summary.values_skipped / summary.values_total > _MAX_SKIPPED_SHARE
+    ):
+        return EXIT_PARTIAL
+    return 0
+
+
+def revalidate_warnings(summary: RevalidationSummary) -> list[str]:
+    """GitHub workflow commands that announce documents left unchecked."""
+    if summary.docs_skipped == 0:
+        return []
+    return [
+        "::warning title=Stored values not rechecked::"
+        f"{summary.docs_skipped} document(s) were skipped because their source file is gone; "
+        f"{summary.values_skipped} stored value(s) of {summary.values_total} were not rechecked "
+        "under the current rules."
+    ]
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -186,6 +220,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "docs_checked": result.docs_checked,
                     "docs_failed": result.docs_failed,
                     "docs_skipped": result.docs_skipped,
+                    "values_total": result.values_total,
+                    "values_skipped": result.values_skipped,
                     "values_checked": result.values_checked,
                     "values_kept": result.values_kept,
                     "values_demoted": result.values_demoted,
@@ -196,7 +232,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 indent=2,
             )
         )
-        return EXIT_PARTIAL if result.docs_failed > 0 else 0
+        for line in revalidate_warnings(result):
+            print(line, file=sys.stderr)
+        return revalidate_exit_code(result)
 
     if args.command == "verify":
         report = verify_candidates_file(

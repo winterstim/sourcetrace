@@ -184,7 +184,28 @@ _ISO = frozenset(
         "RMB",
     ]
 )
+# The rest of ISO 4217, but for the codes that are also plain words or well-known tickers (ALL,
+# AMD, TOP, TRY, PEN, CUP, SOS, MOP, BOB). These read as money only where the words around them
+# say so ("Amounts in PLN millions", "(SAR)"): elsewhere they are tickers, names or acronyms.
+_ISO_CONTEXT = frozenset(
+    [
+        "ANG", "ARS", "BAM", "BTN", "CDF", "COP", "CRC", "CVE", "DOP", "ETB", "FKP", "GEL",
+        "HTG", "KPW", "MAD", "MNT", "MRU", "MUR", "NAD", "NIO", "NPR", "PHP", "PLN", "RON",
+        "RSD", "SAR", "SCR", "SDG", "SHP", "SLE", "SRD", "SSP", "STN", "SVC", "SYP", "TTD",
+        "ZWL",
+    ]
+)  # fmt: skip
 _ISO_RE = re.compile(r"(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])")
+_CODE = r"(?<![A-Za-z])([A-Z]{3})(?![A-Za-z])"
+# A code named as the currency of a caption or note: after "in", "of", "and", "(" or a colon, or
+# before the unit it measures ("PLN millions", "SAR)").
+_CONTEXT_BEFORE_RE = re.compile(
+    r"(?:\b(?i:in|of|and|or|amounts?|figures?|presented in|stated in|expressed in|reported in)"
+    r"\s+|[(\[:]\s*)" + _CODE
+)
+_CONTEXT_AFTER_RE = re.compile(
+    _CODE + r"\s*(?:[)\]]|(?i:in\b|millions?\b|thousands?\b|billions?\b|000s?\b|bn\b|m\b))"
+)
 _ISO_BEFORE_NUMBER_RE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s?[$€£¥]?\s?\(?\d")
 _ISO_AFTER_NUMBER_RE = re.compile(
     r"\d\)?\s?(?:[mbk]n?|million|billion|thousand)?\s?([A-Z]{3})(?![A-Za-z])"
@@ -195,8 +216,10 @@ _WINDOW_TOKENS = 30
 def currencies_named(text: str, *, names: bool = True, iso: str = "any") -> set[str]:
     """ISO codes of the currencies that ``text`` names by symbol, code and, if asked, name.
 
-    ``iso`` says where an upper-case ISO code counts: "any" (a caption or scale note),
-    "adjacent" (only right before or after a number) or "none".
+    ``iso`` says where an upper-case ISO code counts: "any" (a caption, header or scale note:
+    every code that is not a common acronym, and the others where the words around them name
+    money, as in "Amounts in PLN millions"), "adjacent" (only right before or after a number),
+    "label" (a row label: only in brackets or before a unit) or "none".
     """
     found: set[str] = set()
     lowered = text.casefold()
@@ -207,7 +230,10 @@ def currencies_named(text: str, *, names: bool = True, iso: str = "any") -> set[
         if re.search(pattern, lowered):
             found |= codes
     if iso == "any":
-        written = _ISO_RE.findall(text)
+        written = [c for c in _ISO_RE.findall(text) if c in _ISO]
+        written += _in_context(text, _CONTEXT_BEFORE_RE, _CONTEXT_AFTER_RE)
+    elif iso == "label":
+        written = _in_context(text, _LABEL_BEFORE_RE, _CONTEXT_AFTER_RE)
     elif iso == "adjacent":
         written = [
             *_ISO_BEFORE_NUMBER_RE.findall(text),
@@ -216,8 +242,53 @@ def currencies_named(text: str, *, names: bool = True, iso: str = "any") -> set[
     else:
         written = []
     for code in written:
-        if code in _ISO:
+        if code in _ISO or (code in _ISO_CONTEXT and iso in ("any", "label")):
             found.add("CNY" if code == "RMB" else code)
+    return found
+
+
+_LABEL_BEFORE_RE = re.compile(r"[(\[]\s*" + _CODE)
+
+
+def _in_context(text: str, *patterns: re.Pattern[str]) -> list[str]:
+    return [code for pattern in patterns for code in pattern.findall(text)]
+
+
+_MARK_RE = re.compile(
+    r"^\s*(?:\(\s*\w{1,2}\s*\)|\[\s*\w{1,2}\s*\]|[*\u2020\u2021]+|notes?\b)", re.I
+)
+_BRACKETED_RE = re.compile(r"[(\[]([^)\]]*)[)\]]")
+_MIN_NOTE_WORDS = 4
+
+
+def _label_cell_currencies(label: str) -> set[str]:
+    """Currencies a row label names in brackets or before a unit: "Revenue (EUR)"."""
+    found = currencies_named(label, names=False, iso="label")
+    for inner in _BRACKETED_RE.findall(label):
+        found |= currencies_named(inner, names=True, iso="none")
+        if re.fullmatch(r"[A-Z]{3}", inner.strip()) and inner.strip() in _ISO_CONTEXT:
+            found.add(inner.strip())
+    return found
+
+
+def _is_note_row(row: list[str]) -> bool:
+    """A row that is a sentence, not a line of figures: a footnote under a table."""
+    if not row or not row[0].strip() or any(has_digit(cell) for cell in row[1:]):
+        return False
+    first = row[0]
+    return bool(_MARK_RE.match(first)) or len(first.split()) >= _MIN_NOTE_WORDS
+
+
+def _note_and_label_currencies(table: list[list[str]], header_rows: int) -> set[str]:
+    """Currencies named in the label column of a table and in its footnote rows."""
+    found: set[str] = set()
+    for row in table[header_rows:]:
+        if not row or not row[0].strip():
+            continue
+        if _is_note_row(row):
+            found |= currencies_named(" ".join(c for c in row if c.strip()))
+        else:
+            found |= _label_cell_currencies(row[0])
     return found
 
 
@@ -243,6 +314,7 @@ def _named_around(page: ParsedPage, cited: list[int]) -> set[str]:
             | currencies_named(table_text, names=False, iso="none")
             | currencies_named(header_text, names=False)
             | currencies_named(body_text, names=False, iso="adjacent")
+            | _note_and_label_currencies(table, header_rows)
         )
     if layouts is None or is_prose_citation(page, cited):
         numeric = [i for i in cited if has_digit(page.tokens[i].text)]

@@ -27,6 +27,12 @@ SENTENCE = (
     "line is known. Values taken from SEC EDGAR metadata are labelled as such."
 )
 
+NOT_RECHECKED_LABEL = "not rechecked under current rules"
+STALE_NOTE = (
+    "Values marked '" + NOT_RECHECKED_LABEL + "' were verified under earlier checks and have not "
+    "been run through the current ones yet."
+)
+
 COMPANY_FIELDS = ("company_name", "vendor_name")
 DATE_FIELDS = ("filing_date", "issue_date", "period_end")
 MAX_ALT_FIELDS = 6
@@ -247,7 +253,22 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         (assets / name).write_bytes((TEMPLATES_DIR / name).read_bytes())
 
     titles = {doc.doc_id: doc.title for doc in site.documents}
-    headline = [{"value": str(metrics.verified_values), "label": "verified values"}]
+    headline = [
+        {
+            "value": str(metrics.rechecked_values),
+            "label": "values verified under the current rules",
+        }
+    ]
+    if metrics.not_rechecked_values > 0:
+        headline.append(
+            {
+                "value": str(metrics.not_rechecked_values),
+                "label": (
+                    "values verified under earlier rules, not rechecked yet "
+                    f"(marked '{NOT_RECHECKED_LABEL}' on their pages)"
+                ),
+            }
+        )
     if metrics.verified_values > 0:
         headline.append(
             {
@@ -366,6 +387,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
                         else ""
                     ),
                     "source_detail": value.provenance_detail or "",
+                    "stale": not value.rechecked,
                     "linked": key in citations_by_value,
                     "anchor": key not in citations_by_value,
                 }
@@ -377,6 +399,8 @@ def render_site(site: SiteData, site_dir: Path) -> None:
             "pages": pages,
             "rows": rows,
             "line_note": LINE_HIGHLIGHT_NOTE if any(r["precision_note"] for r in rows) else "",
+            "stale_note": STALE_NOTE if any(r["stale"] for r in rows) else "",
+            "stale_label": NOT_RECHECKED_LABEL,
         }
         (site_dir / "docs" / f"{document.doc_id}.html").write_text(
             env.get_template("document.html.j2").render(doc_context), encoding="utf-8"
