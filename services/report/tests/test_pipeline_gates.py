@@ -142,7 +142,10 @@ def test_site_copy_is_honest_and_labelled(report_settings: ReportSettings, seed:
     build_report(report_settings, target="html")
     html = (report_settings.dist_dir / "site/index.html").read_text()
     assert "proves every number" not in html
-    assert "an exact highlight where the number was measured" in html
+    assert (
+        "Where the exact number can be boxed it is highlighted, otherwise its whole line is."
+        in html
+    )
     assert "Sketch: a possible API and webhook (not built yet)" in html
     assert "No hosted API or webhook is available yet" in html
     assert "TOKEN_MISMATCH" not in html
