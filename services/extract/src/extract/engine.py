@@ -876,8 +876,8 @@ def extract_document(
     doc_type_spec = get_doc_type(doc.doc_type)
     if len(doc_type_spec.fields) > 64:
         raise ExtractionBudgetError("Document type exceeds extraction field budget")
-    resolved_provider = provider or settings.extract_provider
-    resolved_model = model or settings.extract_model
+    resolved_provider = provider or settings.llm_provider
+    resolved_model = model or settings.llm_model
     extractor_id = f"{resolved_provider}:{resolved_model}"
     doc_run_id = uuid4()
     started_at = datetime.now(UTC)

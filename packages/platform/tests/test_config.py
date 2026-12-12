@@ -12,7 +12,7 @@ from sourcetrace_platform.config import BasePlatformSettings, collect_secret_val
 
 
 class _ChildSettings(BasePlatformSettings):
-    openai_api_key: SecretStr | None = None
+    primary_api_key: SecretStr | None = None
     custom_token: SecretStr | None = None
     empty_token: SecretStr | None = None
 
@@ -32,7 +32,7 @@ def test_collect_secret_values_extracts_secret_and_uri_password() -> None:
     settings = _ChildSettings(
         env="ci",
         database_url=SecretStr("postgres://appuser:dbpass987@localhost:5432/sourcetrace"),
-        openai_api_key=SecretStr("sk-test123456"),
+        primary_api_key=SecretStr("sk-test123456"),
         custom_token=SecretStr("custom-val-xyz"),
         empty_token=SecretStr(""),
     )

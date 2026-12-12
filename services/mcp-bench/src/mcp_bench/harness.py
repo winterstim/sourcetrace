@@ -60,23 +60,23 @@ from mcp_bench.cli_runners import (
     scrub_for_log as scrub_for_log,
 )
 from mcp_bench.config import MCPBenchSettings
+from mcp_bench.llm_runner import (
+    DEFAULT_LLM_MAX_TOOL_OUTPUT_CHARS as DEFAULT_LLM_MAX_TOOL_OUTPUT_CHARS,
+)
+from mcp_bench.llm_runner import (
+    LLMCandidateInput as LLMCandidateInput,
+)
+from mcp_bench.llm_runner import (
+    LLMToolStep as LLMToolStep,
+)
+from mcp_bench.llm_runner import (
+    _run_llm_loop_async as _run_llm_loop_async,
+)
+from mcp_bench.llm_runner import (
+    execute_llm_doc,
+)
 from mcp_bench.manifest import LoadedManifest
 from mcp_bench.models import BillingMode, DriverExecutionResult, ManifestDocument
-from mcp_bench.muse_runner import (
-    DEFAULT_MUSE_MAX_TOOL_OUTPUT_CHARS as DEFAULT_MUSE_MAX_TOOL_OUTPUT_CHARS,
-)
-from mcp_bench.muse_runner import (
-    MuseCandidateInput as MuseCandidateInput,
-)
-from mcp_bench.muse_runner import (
-    MuseToolStep as MuseToolStep,
-)
-from mcp_bench.muse_runner import (
-    _run_muse_loop_async as _run_muse_loop_async,
-)
-from mcp_bench.muse_runner import (
-    execute_muse_doc,
-)
 from mcp_bench.offline import _find_tokens_for_expected as _find_tokens_for_expected
 
 
@@ -202,21 +202,21 @@ _register_cli_driver(
 
 register_driver(
     RunnerDriverSpec(
-        runner_name="muse_api",
+        runner_name="llm_api",
         billing_mode="api",
-        default_model="meta-muse",
+        default_model="llm-default",
         binary_name=None,
         probe_version=lambda _s: "llm-adapter",
-        execute_doc=lambda m, d, s, mod, off, rid: execute_muse_doc(
+        execute_doc=lambda m, d, s, mod, off, rid: execute_llm_doc(
             m,
             d,
             s,
             mod,
             off,
             rid,
-            runner_name="muse_api",
-            default_model="meta-muse",
+            runner_name="llm_api",
+            default_model="llm-default",
         ),
     ),
-    aliases=("muse", "meta_muse"),
+    aliases=("llm",),
 )

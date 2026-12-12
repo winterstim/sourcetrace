@@ -54,13 +54,10 @@ def _make_settings(**overrides: object) -> LLMAdapterSettings:
     defaults: dict[str, object] = {
         "env": "ci",
         "database_url": None,
-        "openai_api_key": SecretStr("sk-openai-test-key"),
-        "anthropic_api_key": SecretStr("anthropic-test-key"),
-        "gemini_api_key": SecretStr("AIzaTestGeminiKey"),
-        "muse_api_key": SecretStr("muse-test-key"),
-        "muse_base_url": "https://api.meta.ai/v1",
-        "muse_model": "meta-muse-default",
-        "structured_output_overrides": "meta_muse=native",
+        "llm_api_key": SecretStr("test-key"),
+        "llm_base_url": "https://llm.example.test/v1",
+        "llm_model": "compat-model-default",
+        "structured_output_overrides": "openai_compatible=native",
     }
     defaults.update(overrides)
     return LLMAdapterSettings(**defaults)  # type: ignore[arg-type]
@@ -139,12 +136,12 @@ def _openai_ok_json() -> dict[str, object]:
     }
 
 
-def _muse_ok_json() -> dict[str, object]:
+def _compat_ok_json() -> dict[str, object]:
     return {
-        "id": "chat_muse_1",
+        "id": "chat_compat_1",
         "object": "chat.completion",
         "created": 1700000000,
-        "model": "meta-muse-v1",
+        "model": "compat-model-v1",
         "choices": [
             {
                 "index": 0,
@@ -215,11 +212,11 @@ _EXPECTED_PROVIDER_CASES: list[tuple[ProviderName, str, str, object, str, TokenU
         ),
     ),
     (
-        "meta_muse",
-        "meta-muse-v1",
-        "https://api.meta.ai/v1/chat/completions",
-        _muse_ok_json,
-        "chat_muse_1",
+        "openai_compatible",
+        "compat-model-v1",
+        "https://llm.example.test/v1/chat/completions",
+        _compat_ok_json,
+        "chat_compat_1",
         TokenUsage(
             input_tokens=80,
             output_tokens=20,
@@ -304,7 +301,7 @@ def test_all_four_providers_sync_and_multimodal(
             sent["input"][1]["content"][1]["image_url"]
             == f"data:{image_mime};base64,{expected_b64}"
         )
-    elif provider == "meta_muse":
+    elif provider == "openai_compatible":
         assert sent["response_format"]["type"] == "json_schema"
         assert sent["messages"][1]["content"][1]["type"] == "image_url"
         assert (
@@ -367,48 +364,49 @@ def test_identical_request_fixture_yields_identical_prompt_sha256_across_provide
     assert len(hashes) == 1
 
 
-def test_meta_muse_json_object_fallback_and_model_api_key_and_custom_base_url() -> None:
+def test_openai_compatible_json_object_fallback_and_custom_base_url() -> None:
     settings = _make_settings(
-        muse_api_key=SecretStr(""),
-        model_api_key=SecretStr("model-api-key-fallback"),
-        muse_base_url="https://custom.muse.example/v1",
-        muse_model="meta-muse-custom",
+        llm_api_key=SecretStr("custom-api-key"),
+        llm_base_url="https://custom.llm.example/v1",
+        llm_model="compat-model-custom",
     )
-    req = _make_request("meta_muse", "")
+    req = _make_request("openai_compatible", "")
     with respx.mock as mock:
-        route = mock.post("https://custom.muse.example/v1/chat/completions").mock(
+        route = mock.post("https://custom.llm.example/v1/chat/completions").mock(
             side_effect=[
                 httpx.Response(
                     400, json={"error": {"message": "response_format json_schema unsupported"}}
                 ),
-                httpx.Response(200, json=_muse_ok_json()),
+                httpx.Response(200, json=_compat_ok_json()),
             ]
         )
         with httpx.Client() as client:
             resp = call_structured(req, settings=settings, http_client=client)
 
     assert resp.parsed == _ExtractionReply(answer="ok", confidence=9)
-    assert resp.model == "meta-muse-custom"
+    assert resp.model == "compat-model-custom"
     assert resp.attempts == 1
     assert len(route.calls) == 2
     first_body = json.loads(route.calls[0].request.content)
     second_body = json.loads(route.calls[1].request.content)
     assert first_body["response_format"]["type"] == "json_schema"
     assert second_body["response_format"] == {"type": "json_object"}
-    assert route.calls[0].request.headers["authorization"] == "Bearer model-api-key-fallback"
+    assert route.calls[0].request.headers["authorization"] == "Bearer custom-api-key"
 
 
-def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_error() -> None:
+def test_openai_compatible_async_json_object_fallback_and_invalid_json_raises_schema_error() -> (
+    None
+):
     async def _run() -> None:
         settings = _make_settings(json_repair_retry=False)
-        req = _make_request("meta_muse", "meta-muse-v1", max_retries=2)
+        req = _make_request("openai_compatible", "compat-model-v1", max_retries=2)
         with respx.mock as mock:
-            route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
+            route = mock.post("https://llm.example.test/v1/chat/completions").mock(
                 side_effect=[
                     httpx.Response(
                         400, json={"error": {"message": "response_format json_schema unsupported"}}
                     ),
-                    httpx.Response(200, json=_muse_ok_json()),
+                    httpx.Response(200, json=_compat_ok_json()),
                 ]
             )
             async with httpx.AsyncClient() as client:
@@ -416,9 +414,9 @@ def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_err
         assert resp.parsed == _ExtractionReply(answer="ok", confidence=9)
         assert len(route.calls) == 2
 
-        llm_drivers.reset_muse_format_memory()
-        bad_muse = _muse_ok_json()
-        bad_muse["choices"] = [
+        llm_drivers.reset_compat_format_memory()
+        bad_compat = _compat_ok_json()
+        bad_compat["choices"] = [
             {
                 "index": 0,
                 "finish_reason": "stop",
@@ -426,12 +424,12 @@ def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_err
             }
         ]
         with respx.mock as mock:
-            bad_route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
+            bad_route = mock.post("https://llm.example.test/v1/chat/completions").mock(
                 side_effect=[
                     httpx.Response(
                         400, json={"error": {"message": "response_format json_schema unsupported"}}
                     ),
-                    httpx.Response(200, json=bad_muse),
+                    httpx.Response(200, json=bad_compat),
                 ]
             )
             async with httpx.AsyncClient() as client:
@@ -443,28 +441,28 @@ def test_meta_muse_async_json_object_fallback_and_invalid_json_raises_schema_err
     asyncio.run(_run())
 
 
-def test_meta_muse_rejects_recursive_schema_and_empty_model_before_http() -> None:
-    settings = _make_settings(muse_model="")
-    req_empty_model = _make_request("meta_muse", "")
+def test_openai_compatible_rejects_recursive_schema_and_empty_model_before_http() -> None:
+    settings = _make_settings(llm_model="")
+    req_empty_model = _make_request("openai_compatible", "")
     with respx.mock(assert_all_called=False) as mock:
-        route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
-            return_value=httpx.Response(200, json=_muse_ok_json())
+        route = mock.post("https://llm.example.test/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=_compat_ok_json())
         )
-        with httpx.Client() as client, pytest.raises(ValueError, match="MUSE_MODEL"):
+        with httpx.Client() as client, pytest.raises(ValueError, match="LLM_MODEL"):
             call_structured(req_empty_model, settings=settings, http_client=client)
     assert len(route.calls) == 0
 
     req_recursive = LLMRequest[_RecursiveSchema](
-        provider="meta_muse",
-        model="meta-muse-v1",
+        provider="openai_compatible",
+        model="compat-model-v1",
         messages=[Message(role="user", content="nested")],
         response_schema=_RecursiveSchema,
         caller_service="llm-adapter",
         run_id=uuid4(),
     )
     with respx.mock(assert_all_called=False) as mock:
-        route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
-            return_value=httpx.Response(200, json=_muse_ok_json())
+        route = mock.post("https://llm.example.test/v1/chat/completions").mock(
+            return_value=httpx.Response(200, json=_compat_ok_json())
         )
         with httpx.Client() as client, pytest.raises(ValueError, match="recursive"):
             call_structured(req_recursive, settings=settings, http_client=client)
@@ -521,13 +519,13 @@ def test_rate_limit_without_retry_after_uses_bounded_exponential_jitter(
     monkeypatch.setattr("tenacity.nap.time.sleep", sleeps.append)
 
     settings = _make_settings()
-    req = _make_request("meta_muse", "meta-muse-v1", max_retries=2)
+    req = _make_request("openai_compatible", "compat-model-v1", max_retries=2)
     with respx.mock as mock:
-        route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
+        route = mock.post("https://llm.example.test/v1/chat/completions").mock(
             side_effect=[
                 httpx.Response(429, json={"error": {"message": "429-1"}}),
                 httpx.Response(429, json={"error": {"message": "429-2"}}),
-                httpx.Response(200, json=_muse_ok_json()),
+                httpx.Response(200, json=_compat_ok_json()),
             ]
         )
         with httpx.Client() as client:
@@ -609,26 +607,26 @@ def test_5xx_retry_recovery_and_exhaustion_and_empty_choices(
     assert exc_info.value.retryable is True
     assert len(exhaust_route.calls) == 3
 
-    empty_muse = {
+    empty_compat = {
         "id": "chat_empty",
         "object": "chat.completion",
         "created": 1700000000,
-        "model": "meta-muse-v1",
+        "model": "compat-model-v1",
         "choices": [],
         "usage": {"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10},
     }
-    req_muse = _make_request("meta_muse", "meta-muse-v1", max_retries=1)
+    req_compat = _make_request("openai_compatible", "compat-model-v1", max_retries=1)
     with respx.mock as mock:
-        muse_route = mock.post("https://api.meta.ai/v1/chat/completions").mock(
+        compat_route = mock.post("https://llm.example.test/v1/chat/completions").mock(
             side_effect=[
-                httpx.Response(200, json=empty_muse),
-                httpx.Response(200, json=_muse_ok_json()),
+                httpx.Response(200, json=empty_compat),
+                httpx.Response(200, json=_compat_ok_json()),
             ]
         )
         with httpx.Client() as client:
-            muse_resp = call_structured(req_muse, settings=settings, http_client=client)
-    assert muse_resp.attempts == 2
-    assert len(muse_route.calls) == 2
+            compat_resp = call_structured(req_compat, settings=settings, http_client=client)
+    assert compat_resp.attempts == 2
+    assert len(compat_route.calls) == 2
 
 
 @pytest.mark.parametrize("status_code", [400, 401, 403, 404, 422])
@@ -732,14 +730,14 @@ def test_timeout_retries_recovery_and_exhaustion_sync_and_async(
             },
         ),
         (
-            "meta_muse",
-            "meta-muse-v1",
-            "https://api.meta.ai/v1/chat/completions",
+            "openai_compatible",
+            "compat-model-v1",
+            "https://llm.example.test/v1/chat/completions",
             {
                 "id": "chat_ref",
                 "object": "chat.completion",
                 "created": 1700000000,
-                "model": "meta-muse-v1",
+                "model": "compat-model-v1",
                 "choices": [
                     {
                         "index": 0,
@@ -751,14 +749,14 @@ def test_timeout_retries_recovery_and_exhaustion_sync_and_async(
             },
         ),
         (
-            "meta_muse",
-            "meta-muse-v1",
-            "https://api.meta.ai/v1/chat/completions",
+            "openai_compatible",
+            "compat-model-v1",
+            "https://llm.example.test/v1/chat/completions",
             {
                 "id": "chat_ref_msg",
                 "object": "chat.completion",
                 "created": 1700000000,
-                "model": "meta-muse-v1",
+                "model": "compat-model-v1",
                 "choices": [
                     {
                         "index": 0,
@@ -881,36 +879,20 @@ def test_invalid_json_or_schema_mismatch_raises_without_silent_repair(
     assert len(route.calls) == 1
 
 
-@pytest.mark.parametrize(
-    ("provider", "expected_env_var"),
-    [
-        ("openai", "OPENAI_API_KEY"),
-        ("anthropic", "ANTHROPIC_API_KEY"),
-        ("google", "GEMINI_API_KEY"),
-        ("meta_muse", "MUSE_API_KEY"),
-    ],
-)
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "google", "openai_compatible"])
 def test_missing_api_key_raised_lazily_sync_and_async(
     isolated_env: None,
     provider: ProviderName,
-    expected_env_var: str,
 ) -> None:
-    settings = LLMAdapterSettings(_env_file=None)
+    expected_env_var = "LLM_API_KEY"
+    settings = LLMAdapterSettings(_env_file=None, llm_base_url="https://llm.example.test/v1")
     req = _make_request(provider, "some-model")
-    other_env_vars = {
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GEMINI_API_KEY",
-        "MUSE_API_KEY",
-    } - {expected_env_var}
 
     with pytest.raises(MissingApiKeyError) as exc_info:
         call_structured(req, settings=settings)
     assert exc_info.value.env_var == expected_env_var
     assert expected_env_var in str(exc_info.value)
     assert exc_info.value.retryable is False
-    for other in other_env_vars:
-        assert other not in str(exc_info.value)
 
     async def _run_async() -> None:
         with pytest.raises(MissingApiKeyError) as async_exc:
@@ -983,3 +965,14 @@ def test_bridge_forwards_timeout_and_default_client_disables_redirects(
         )
         call_structured(req, settings=settings)
     assert captured_follow_redirects == [False]
+
+
+def test_openai_compatible_requires_a_base_url_before_http() -> None:
+    settings = _make_settings(llm_base_url="")
+    req = _make_request("openai_compatible", "compat-model-v1")
+    with (
+        respx.mock(assert_all_called=False),
+        httpx.Client() as client,
+        pytest.raises(ValueError, match="LLM_BASE_URL"),
+    ):
+        call_structured(req, settings=settings, http_client=client)

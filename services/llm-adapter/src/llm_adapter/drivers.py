@@ -42,8 +42,8 @@ from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.http import parse_retry_after
 from sourcetrace_platform.logging import redact_secrets
 
-_MAX_MUSE_SCHEMA_DEPTH = 16
-_MAX_MUSE_SCHEMA_NODES = 500
+_MAX_COMPAT_SCHEMA_DEPTH = 16
+_MAX_COMPAT_SCHEMA_NODES = 500
 _FORBIDDEN_ROOT_COMBINATORS = ("anyOf", "oneOf", "allOf")
 _GOOGLE_REFUSAL_FINISH_REASONS = frozenset(
     {
@@ -58,17 +58,17 @@ _GOOGLE_REFUSAL_FINISH_REASONS = frozenset(
     }
 )
 _DAILY_QUOTA_RE = re.compile(r"per[_ ]?day|insufficient_quota", re.I)
-_MUSE_FORMAT_MEMORY: dict[tuple[str, str], int] = {}
-_MUSE_FORMAT_LOCK = threading.Lock()
+_COMPAT_FORMAT_MEMORY: dict[tuple[str, str], int] = {}
+_COMPAT_FORMAT_LOCK = threading.Lock()
 _RETRYABLE_HTTP_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504, 529})
 
 _logger = structlog.get_logger("llm_adapter.drivers")
 
 
-def reset_muse_format_memory() -> None:
-    """Forget which Muse response format worked per (base_url, model)."""
-    with _MUSE_FORMAT_LOCK:
-        _MUSE_FORMAT_MEMORY.clear()
+def reset_compat_format_memory() -> None:
+    """Forget which response format worked per (base_url, model)."""
+    with _COMPAT_FORMAT_LOCK:
+        _COMPAT_FORMAT_MEMORY.clear()
 
 
 def _is_daily_quota_exhausted(text: str, details: object = None) -> bool:
@@ -266,10 +266,10 @@ def _inline_schema_node(
     max_nodes: int,
 ) -> object:
     if depth > max_depth:
-        raise ValueError(f"Meta Muse JSON schema exceeds maximum depth of {max_depth}")
+        raise ValueError(f"JSON schema exceeds maximum depth of {max_depth}")
     node_count[0] += 1
     if node_count[0] > max_nodes:
-        raise ValueError(f"Meta Muse JSON schema exceeds maximum node budget of {max_nodes}")
+        raise ValueError(f"JSON schema exceeds maximum node budget of {max_nodes}")
 
     if isinstance(node, list):
         return [
@@ -295,7 +295,7 @@ def _inline_schema_node(
         ref_name = ref[len(prefix) :]
         if ref_name in active_refs:
             raise ValueError(
-                f"Meta Muse requires flat JSON schemas without recursive $ref ({ref_name})"
+                f"openai_compatible requires flat JSON schemas without recursive $ref ({ref_name})"
             )
         target = defs.get(ref_name)
         if target is None:
@@ -333,17 +333,17 @@ def _reject_root_combinators(schema: dict[str, Any]) -> None:
     for forbidden_root in _FORBIDDEN_ROOT_COMBINATORS:
         if forbidden_root in schema:
             raise ValueError(
-                f"Meta Muse requires flat JSON schemas without root {forbidden_root!r}"
+                f"openai_compatible requires flat JSON schemas without root {forbidden_root!r}"
             )
 
 
-def prepare_muse_json_schema(
+def prepare_compat_json_schema(
     schema_cls: type[BaseModel],
     *,
-    max_depth: int = _MAX_MUSE_SCHEMA_DEPTH,
-    max_nodes: int = _MAX_MUSE_SCHEMA_NODES,
+    max_depth: int = _MAX_COMPAT_SCHEMA_DEPTH,
+    max_nodes: int = _MAX_COMPAT_SCHEMA_NODES,
 ) -> dict[str, Any]:
-    """Validate and inline a flat JSON schema compatible with Meta Muse constraints."""
+    """Validate and inline a flat JSON schema for openai_compatible endpoints."""
     raw = schema_cls.model_json_schema()
     _reject_root_combinators(raw)
     raw_defs = raw.get("$defs")
@@ -402,7 +402,7 @@ def _build_chat_messages(messages: list[Message]) -> list[ChatCompletionMessageP
     return items
 
 
-def _build_muse_chat_kwargs(
+def _build_compat_chat_kwargs(
     request: LLMRequest[Any],
     model: str,
     response_format: dict[str, Any] | None,
@@ -418,7 +418,7 @@ def _build_muse_chat_kwargs(
     return kwargs
 
 
-def _muse_response_formats(
+def _compat_response_formats(
     request: LLMRequest[Any],
     model: str,
     settings: LLMAdapterSettings,
@@ -430,7 +430,7 @@ def _muse_response_formats(
     """
     if resolve_structured_mode(request.provider, model, settings) == "json_prompt":
         return [{"type": "json_object"}, None]
-    flat_schema = prepare_muse_json_schema(request.response_schema)
+    flat_schema = prepare_compat_json_schema(request.response_schema)
     primary_fmt: dict[str, Any] = {
         "type": "json_schema",
         "json_schema": {
@@ -833,15 +833,22 @@ def _raise_mapped_google_error(exc: Exception, settings: LLMAdapterSettings) -> 
 
 def resolve_log_model(request: LLMRequest[Any], settings: LLMAdapterSettings) -> str:
     """Resolve the model name for failure logging consistently across providers."""
-    fallback = settings.muse_model.strip() if request.provider == "meta_muse" else ""
+    fallback = settings.llm_model.strip() if request.provider == settings.llm_provider else ""
     return request.model.strip() or fallback or "unknown"
 
 
-def _resolve_muse_model(request: LLMRequest[Any], settings: LLMAdapterSettings) -> str:
-    model = request.model.strip() or settings.muse_model.strip()
+def _resolve_compat_model(request: LLMRequest[Any], settings: LLMAdapterSettings) -> str:
+    model = request.model.strip() or settings.llm_model.strip()
     if not model:
-        raise ValueError("Model must be specified for meta_muse (or set MUSE_MODEL)")
+        raise ValueError("Model must be specified for openai_compatible (or set LLM_MODEL)")
     return model
+
+
+def _compat_base_url(settings: LLMAdapterSettings) -> str:
+    base_url = settings.llm_base_url.strip()
+    if not base_url:
+        raise ValueError("LLM_BASE_URL is required for openai_compatible")
+    return base_url
 
 
 def _call_openai_sync(
@@ -906,14 +913,14 @@ async def _call_openai_async(
     return _extract_openai_responses_result(response, request.model, settings)
 
 
-def _call_meta_muse_sync(
+def _call_openai_compatible_sync(
     request: LLMRequest[Any],
     api_key: str,
     settings: LLMAdapterSettings,
     http_client: httpx.Client | None,
 ) -> RawProviderResult:
-    model = _resolve_muse_model(request, settings)
-    formats = _muse_response_formats(request, model, settings)
+    model = _resolve_compat_model(request, settings)
+    formats = _compat_response_formats(request, model, settings)
     fallback_request = (
         request
         if resolve_structured_mode(request.provider, model, settings) == "json_prompt"
@@ -922,14 +929,14 @@ def _call_meta_muse_sync(
     raw_http, owned = _acquire_sync_http_client(http_client, request.timeout_s)
     client = openai.OpenAI(
         api_key=api_key,
-        base_url=settings.muse_base_url,
+        base_url=_compat_base_url(settings),
         timeout=request.timeout_s,
         max_retries=0,
         http_client=_wrap_sync_http_client(raw_http, settings),
     )
-    memory_key = (settings.muse_base_url, model)
-    with _MUSE_FORMAT_LOCK:
-        start = min(_MUSE_FORMAT_MEMORY.get(memory_key, 0), len(formats) - 1)
+    memory_key = (_compat_base_url(settings), model)
+    with _COMPAT_FORMAT_LOCK:
+        start = min(_COMPAT_FORMAT_MEMORY.get(memory_key, 0), len(formats) - 1)
     try:
         for position in range(start, len(formats)):
             response_format = formats[position]
@@ -938,17 +945,17 @@ def _call_meta_muse_sync(
                 _acquire_extra_slot_sync(request, settings)
             try:
                 completion = client.chat.completions.create(
-                    **_build_muse_chat_kwargs(
+                    **_build_compat_chat_kwargs(
                         request if position == 0 else fallback_request, model, response_format
                     )
                 )
             except openai.BadRequestError as exc:
                 if position == len(formats) - 1 or not _names_response_format(exc):
                     raise
-                _logger.warning("meta_muse_json_schema_fallback", model=model)
+                _logger.warning("openai_compatible_json_schema_fallback", model=model)
                 continue
-            with _MUSE_FORMAT_LOCK:
-                _MUSE_FORMAT_MEMORY[memory_key] = position
+            with _COMPAT_FORMAT_LOCK:
+                _COMPAT_FORMAT_MEMORY[memory_key] = position
             break
     except openai.OpenAIError as exc:
         _raise_mapped_openai_error(exc, settings)
@@ -962,14 +969,14 @@ def _call_meta_muse_sync(
     )
 
 
-async def _call_meta_muse_async(
+async def _call_openai_compatible_async(
     request: LLMRequest[Any],
     api_key: str,
     settings: LLMAdapterSettings,
     http_client: httpx.AsyncClient | None,
 ) -> RawProviderResult:
-    model = _resolve_muse_model(request, settings)
-    formats = _muse_response_formats(request, model, settings)
+    model = _resolve_compat_model(request, settings)
+    formats = _compat_response_formats(request, model, settings)
     fallback_request = (
         request
         if resolve_structured_mode(request.provider, model, settings) == "json_prompt"
@@ -978,14 +985,14 @@ async def _call_meta_muse_async(
     raw_http, owned = _acquire_async_http_client(http_client, request.timeout_s)
     client = openai.AsyncOpenAI(
         api_key=api_key,
-        base_url=settings.muse_base_url,
+        base_url=_compat_base_url(settings),
         timeout=request.timeout_s,
         max_retries=0,
         http_client=_wrap_async_http_client(raw_http, settings),
     )
-    memory_key = (settings.muse_base_url, model)
-    with _MUSE_FORMAT_LOCK:
-        start = min(_MUSE_FORMAT_MEMORY.get(memory_key, 0), len(formats) - 1)
+    memory_key = (_compat_base_url(settings), model)
+    with _COMPAT_FORMAT_LOCK:
+        start = min(_COMPAT_FORMAT_MEMORY.get(memory_key, 0), len(formats) - 1)
     try:
         for position in range(start, len(formats)):
             response_format = formats[position]
@@ -994,17 +1001,17 @@ async def _call_meta_muse_async(
                 await _acquire_extra_slot_async(request, settings)
             try:
                 completion = await client.chat.completions.create(
-                    **_build_muse_chat_kwargs(
+                    **_build_compat_chat_kwargs(
                         request if position == 0 else fallback_request, model, response_format
                     )
                 )
             except openai.BadRequestError as exc:
                 if position == len(formats) - 1 or not _names_response_format(exc):
                     raise
-                _logger.warning("meta_muse_json_schema_fallback", model=model)
+                _logger.warning("openai_compatible_json_schema_fallback", model=model)
                 continue
-            with _MUSE_FORMAT_LOCK:
-                _MUSE_FORMAT_MEMORY[memory_key] = position
+            with _COMPAT_FORMAT_LOCK:
+                _COMPAT_FORMAT_MEMORY[memory_key] = position
             break
     except openai.OpenAIError as exc:
         _raise_mapped_openai_error(exc, settings)
@@ -1074,7 +1081,7 @@ def _call_google_sync(
     settings: LLMAdapterSettings,
     http_client: httpx.Client | None,
 ) -> RawProviderResult:
-    contents, config = _build_google_request_args(request, settings.gemini_thinking_budget)
+    contents, config = _build_google_request_args(request, settings.thinking_budget)
     raw_http, owned = _acquire_sync_http_client(http_client, request.timeout_s)
     http_options = genai_types.HttpOptions(
         timeout=max(1, int(request.timeout_s * 1000)),
@@ -1103,7 +1110,7 @@ async def _call_google_async(
     settings: LLMAdapterSettings,
     http_client: httpx.AsyncClient | None,
 ) -> RawProviderResult:
-    contents, config = _build_google_request_args(request, settings.gemini_thinking_budget)
+    contents, config = _build_google_request_args(request, settings.thinking_budget)
     raw_http, owned = _acquire_async_http_client(http_client, request.timeout_s)
     http_options = genai_types.HttpOptions(
         timeout=max(1, int(request.timeout_s * 1000)),
@@ -1137,14 +1144,14 @@ AsyncDriverFn = Callable[
 
 _DRIVERS: dict[ProviderName, SyncDriverFn] = {
     "openai": _call_openai_sync,
-    "meta_muse": _call_meta_muse_sync,
+    "openai_compatible": _call_openai_compatible_sync,
     "anthropic": _call_anthropic_sync,
     "google": _call_google_sync,
 }
 
 _ASYNC_DRIVERS: dict[ProviderName, AsyncDriverFn] = {
     "openai": _call_openai_async,
-    "meta_muse": _call_meta_muse_async,
+    "openai_compatible": _call_openai_compatible_async,
     "anthropic": _call_anthropic_async,
     "google": _call_google_async,
 }

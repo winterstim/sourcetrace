@@ -13,11 +13,11 @@ from mcp_bench.config import MCPBenchSettings
 from mcp_bench.harness import (
     HarnessError,
     HarnessPreflightError,
-    MuseCandidateInput,
-    MuseToolStep,
+    LLMCandidateInput,
+    LLMToolStep,
     RunnerDriverSpec,
     _find_tokens_for_expected,
-    _run_muse_loop_async,
+    _run_llm_loop_async,
     build_claude_invocation,
     build_codex_invocation,
     build_extraction_prompt,
@@ -46,11 +46,11 @@ from mcp_bench.server import BenchSession, handle_get_page
 
 def test_driver_registry_and_domain_free_core() -> None:
     drivers = list_drivers()
-    assert set(drivers) >= {"claude_cli", "codex_cli", "gemini_cli", "muse_api"}
+    assert set(drivers) >= {"claude_cli", "codex_cli", "gemini_cli", "llm_api"}
     assert normalize_runner_name("claude") == "claude_cli"
     assert normalize_runner_name("codex") == "codex_cli"
     assert normalize_runner_name("gemini") == "gemini_cli"
-    assert normalize_runner_name("muse") == "muse_api"
+    assert normalize_runner_name("llm") == "llm_api"
 
     with pytest.raises(HarnessError, match="Unknown runner"):
         normalize_runner_name("nonexistent_runner")
@@ -122,25 +122,23 @@ def test_build_isolated_env_strips_secrets() -> None:
     fake_base = {
         "PATH": "/usr/bin:/bin",
         "HOME": "/tmp/home",
-        "ANTHROPIC_API_KEY": "sk-ant-secret",
-        "OPENAI_API_KEY": "sk-openai-secret",
-        "GEMINI_API_KEY": "AIza-secret",
-        "CODEX_API_KEY": "codex-secret",
-        "MUSE_API_KEY": "muse-secret",
+        "LLM_API_KEY": "sk-llm-secret",
+        "LLM_BASE_URL": "https://llm.example.test/v1",
+        "ACME_API_KEY": "acme-secret",
+        "ANOTHER_VENDOR_API_KEY": "vendor-secret",
         "DATABASE_URL": "postgres://user:pass@host/db",
     }
     isolated = build_isolated_env(
-        extra_env={"CODEX_HOME": "/tmp/codex", "OPENAI_API_KEY": "sneaky"},
+        extra_env={"CODEX_HOME": "/tmp/codex", "LLM_API_KEY": "sneaky"},
         base_env=fake_base,
     )
     assert isolated["PATH"] == "/usr/bin:/bin"
     assert isolated["CODEX_HOME"] == "/tmp/codex"
     for secret_key in (
-        "ANTHROPIC_API_KEY",
-        "OPENAI_API_KEY",
-        "GEMINI_API_KEY",
-        "CODEX_API_KEY",
-        "MUSE_API_KEY",
+        "LLM_API_KEY",
+        "LLM_BASE_URL",
+        "ACME_API_KEY",
+        "ANOTHER_VENDOR_API_KEY",
         "DATABASE_URL",
     ):
         assert secret_key not in isolated
@@ -302,7 +300,7 @@ def test_preflight_probe_missing_binary_and_subprocess_timeout(tmp_path: Path) -
     assert outcome.returncode is None
 
 
-def test_muse_api_in_process_tool_loop_with_mocked_adapter(
+def test_llm_api_in_process_tool_loop_with_mocked_adapter(
     golden_manifest_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -327,13 +325,13 @@ def test_muse_api_in_process_tool_loop_with_mocked_adapter(
 
     steps = iter(
         [
-            MuseToolStep(tool_name="get_document", doc_id=doc.doc_id),
-            MuseToolStep(tool_name="get_page", doc_id=doc.doc_id, page_num=expected.page_num),
-            MuseToolStep(
+            LLMToolStep(tool_name="get_document", doc_id=doc.doc_id),
+            LLMToolStep(tool_name="get_page", doc_id=doc.doc_id, page_num=expected.page_num),
+            LLMToolStep(
                 tool_name="submit_extraction",
                 doc_id=doc.doc_id,
                 fields=[
-                    MuseCandidateInput(
+                    LLMCandidateInput(
                         field_path=field_name,
                         value=str(expected.value),
                         value_type=expected.value_type,
@@ -344,11 +342,11 @@ def test_muse_api_in_process_tool_loop_with_mocked_adapter(
                     )
                 ],
             ),
-            MuseToolStep(
+            LLMToolStep(
                 tool_name="submit_extraction",
                 doc_id=doc.doc_id,
                 fields=[
-                    MuseCandidateInput(
+                    LLMCandidateInput(
                         field_path=field_name,
                         value=str(expected.value),
                         value_type=expected.value_type,
@@ -366,20 +364,20 @@ def test_muse_api_in_process_tool_loop_with_mocked_adapter(
     request_keys: list[str] = []
 
     def _fake_call_structured(
-        req: LLMRequest[MuseToolStep], **_kwargs: object
-    ) -> LLMResponse[MuseToolStep]:
-        assert req.provider == "meta_muse"
-        assert req.model == "muse-test"
+        req: LLMRequest[LLMToolStep], **_kwargs: object
+    ) -> LLMResponse[LLMToolStep]:
+        assert req.provider == "openai_compatible"
+        assert req.model == "compat-test"
         assert req.caller_service == "mcp-bench"
         assert req.run_id == run_id
-        assert req.response_schema is MuseToolStep
+        assert req.response_schema is LLMToolStep
         assert req.idempotency_key is not None
         request_keys.append(req.idempotency_key)
         step = next(steps)
-        return LLMResponse[MuseToolStep](
+        return LLMResponse[LLMToolStep](
             parsed=step,
             raw_text=step.model_dump_json(),
-            provider="meta_muse",
+            provider="openai_compatible",
             model=req.model,
             provider_request_id="req_test",
             usage=TokenUsage(
@@ -396,12 +394,12 @@ def test_muse_api_in_process_tool_loop_with_mocked_adapter(
         )
 
     monkeypatch.setattr(harness_mod, "call_structured", _fake_call_structured)
-    driver = get_driver("muse")
+    driver = get_driver("llm")
     res = driver.execute_doc(
         loaded,
         doc,
         MCPBenchSettings(env="ci", data_dir=tmp_path / "data"),
-        "muse-test",
+        "compat-test",
         False,
         run_id,
     )
@@ -415,7 +413,7 @@ def test_muse_api_in_process_tool_loop_with_mocked_adapter(
     assert res.session.attempts == 2
 
 
-def test_muse_scale_citation_deadline_and_tool_output_budget(
+def test_llm_scale_citation_deadline_and_tool_output_budget(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -464,11 +462,11 @@ def test_muse_scale_citation_deadline_and_tool_output_budget(
     page_out = asyncio.run(handle_get_page(session, doc_id, 1))
     by_text = {t.text: t for t in page_out.tokens}
 
-    def _make_resp(step: MuseToolStep, model: str) -> LLMResponse[MuseToolStep]:
-        return LLMResponse[MuseToolStep](
+    def _make_resp(step: LLMToolStep, model: str) -> LLMResponse[LLMToolStep]:
+        return LLMResponse[LLMToolStep](
             parsed=step,
             raw_text=step.model_dump_json(),
-            provider="meta_muse",
+            provider="openai_compatible",
             model=model,
             provider_request_id="req_scale",
             usage=TokenUsage(
@@ -485,11 +483,11 @@ def test_muse_scale_citation_deadline_and_tool_output_budget(
         )
 
     # 1. Scale citation forwarded cleanly when scale_factor != 1
-    scale_step = MuseToolStep(
+    scale_step = LLMToolStep(
         tool_name="submit_extraction",
         doc_id=doc_id,
         fields=[
-            MuseCandidateInput(
+            LLMCandidateInput(
                 field_path="revenue",
                 value="125",
                 value_type="currency",
@@ -509,12 +507,12 @@ def test_muse_scale_citation_deadline_and_tool_output_budget(
         "call_structured",
         lambda req, **_kw: _make_resp(scale_step, req.model),
     )
-    driver = get_driver("muse")
+    driver = get_driver("llm")
     res = driver.execute_doc(
         loaded,
         doc,
         MCPBenchSettings(env="ci", data_dir=tmp_path / "data"),
-        "muse-m1",
+        "compat-m1",
         False,
         uuid4(),
     )
@@ -523,18 +521,18 @@ def test_muse_scale_citation_deadline_and_tool_output_budget(
     assert res.session.verified_fields[0].scale_factor == 1000
 
     # 2. Cumulative tool-output budget exceeded stops the loop cleanly
-    page_step = MuseToolStep(tool_name="get_page", doc_id=doc_id, page_num=1)
+    page_step = LLMToolStep(tool_name="get_page", doc_id=doc_id, page_num=1)
     monkeypatch.setattr(
         harness_mod,
         "call_structured",
         lambda req, **_kw: _make_resp(page_step, req.model),
     )
     budget_res = asyncio.run(
-        _run_muse_loop_async(
+        _run_llm_loop_async(
             loaded,
             doc,
             MCPBenchSettings(env="ci", data_dir=tmp_path / "data", max_turns=5),
-            "muse-m1",
+            "compat-m1",
             uuid4(),
             max_tool_output_chars=50,
         )
@@ -545,7 +543,7 @@ def test_muse_scale_citation_deadline_and_tool_output_budget(
     # 3. Wall-clock deadline maps to status="timeout"
     import time
 
-    def _slow_call(req: LLMRequest[MuseToolStep], **_kw: object) -> LLMResponse[MuseToolStep]:
+    def _slow_call(req: LLMRequest[LLMToolStep], **_kw: object) -> LLMResponse[LLMToolStep]:
         time.sleep(0.15)
         return _make_resp(page_step, req.model)
 
@@ -554,7 +552,7 @@ def test_muse_scale_citation_deadline_and_tool_output_budget(
         loaded,
         doc,
         MCPBenchSettings(env="ci", data_dir=tmp_path / "data", cli_timeout_s=0.05, max_turns=3),
-        "muse-m1",
+        "compat-m1",
         False,
         uuid4(),
     )

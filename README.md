@@ -30,7 +30,7 @@ A uv workspace of two shared packages and seven services, backed by Postgres.
 | --- | --- |
 | `packages/platform` | Settings, Postgres access, SQL migrations, run tracking, the `platform_cli` entry point |
 | `packages/core_verify` | Document parser (PDF, OCR, HTML with deterministic page geometry), token ids and boxes, and the verification gates. No database, no LLM |
-| `services/llm-adapter` | One interface over OpenAI, Anthropic, Gemini and Meta Muse, with structured output, retries, rate pacing, a circuit breaker and a call log |
+| `services/llm-adapter` | One interface over the openai, anthropic, google and openai_compatible protocols, with structured output, retries, rate pacing, a circuit breaker and a call log |
 | `services/ingest-docs` | Downloads EDGAR filings and generates synthetic invoices; writes documents and a manifest |
 | `services/registry-sync` | Syncs SEC EDGAR company facts and Companies House records for a watchlist |
 | `services/extract` | Selects relevant pages, chunks long documents, calls the model, verifies each claim, stores verified values and review items |
@@ -86,7 +86,7 @@ The site is written to `dist/site` and the workbook to `dist/portfolio_report.xl
 The test suite creates a throwaway database on the local Postgres, so start the container above first. No network or API key is needed.
 
 ```sh
-EXTRACT_PROVIDER=openai EXTRACT_MODEL=gpt-4o-mini \
+LLM_PROVIDER=openai LLM_MODEL=gpt-4o-mini \
 EXTRACT_REQUESTS_PER_MINUTE=0 EXTRACT_RETRY_MAX_TOTAL_WAIT_S=180 \
 uv run pytest
 ```
@@ -110,10 +110,10 @@ Settings are read from environment variables; copy `.env.example` to `.env` for 
 | `ENV`, `DATABASE_URL`, `DATA_DIR`, `LOG_LEVEL` | Runtime environment, Postgres connection, local data directory, log level |
 | `SEC_USER_AGENT` | The identifying User-Agent SEC EDGAR requires |
 | `COMPANIES_HOUSE_API_KEY` | Companies House REST API |
-| `EXTRACT_PROVIDER`, `EXTRACT_MODEL` | Extraction provider (`openai`, `anthropic`, `google`, `meta_muse`) and model |
+| `LLM_PROVIDER`, `LLM_MODEL` | Wire protocol (`openai`, `anthropic`, `google`, `openai_compatible`) and model, read by every service |
+| `LLM_API_KEY` | API key for the chosen endpoint |
+| `LLM_BASE_URL` | Endpoint address, required for `openai_compatible` (https, or http on localhost) |
 | `EXTRACT_REQUESTS_PER_MINUTE`, `EXTRACT_RETRY_MAX_TOTAL_WAIT_S` | Request pacing and retry budget |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Provider keys |
-| `MUSE_API_KEY`, `MUSE_BASE_URL`, `MUSE_MODEL` | Meta Muse provider |
 | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHEET_ID` | Google Sheets export |
 | `SITE_BASE_URL` | Public site address used in proof links inside the workbook |
 
@@ -121,14 +121,14 @@ Settings are read from environment variables; copy `.env.example` to `.env` for 
 
 `.github/workflows/daily-pipeline.yml` runs the pipeline above on GitHub Actions and deploys the site to GitHub Pages. It currently starts by manual dispatch from `main`; the cron schedule is documented in the file and can be switched back on.
 
-- Secrets: `DATABASE_URL`, `SEC_USER_AGENT`, `COMPANIES_HOUSE_API_KEY`, `GEMINI_API_KEY`, `MUSE_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHEET_ID`
-- Variables: `EXTRACT_PROVIDER`, `EXTRACT_MODEL`, `MUSE_MODEL`, `SITE_BASE_URL` (all optional; the defaults are Gemini and the repository's Pages address)
+- Secrets: `DATABASE_URL`, `SEC_USER_AGENT`, `COMPANIES_HOUSE_API_KEY`, `LLM_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHEET_ID`
+- Variables: `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `SITE_BASE_URL` (all optional; the defaults are the `google` protocol with `gemini-3.1-flash-lite` and the repository's Pages address)
 
 The Google Sheet is written only after the site and workbook pass every gate, and a Sheets failure is a warning that never blocks the deploy. `ci.yml` runs lint, format, type checks, a secret scan, migrations and the full test suite on every push to main and on every pull request to main.
 
 ## Providers
 
-The default provider is Gemini, paced to stay within its request limit. OpenAI, Anthropic and Meta Muse are supported through the same adapter; choose one with `EXTRACT_PROVIDER` and `EXTRACT_MODEL` or the `--provider` and `--model` flags of `extract run`. Whichever provider you pick, every value goes through the same checks.
+The pipeline defaults to the `google` protocol, paced to stay within its request limit. `LLM_PROVIDER` names a wire protocol, not a vendor: `openai`, `anthropic`, `google`, or `openai_compatible` for any endpoint that speaks the OpenAI chat protocol (set `LLM_BASE_URL` and `LLM_MODEL` too). Adding a model never needs new variables or code. The `--provider` and `--model` flags of `extract run` override the environment. Whichever provider you pick, every value goes through the same checks.
 
 ## Limits
 

@@ -973,20 +973,16 @@ def test_non_prefixed_secret_redaction_and_2000_char_reason_detail_bound(
     )
     seed_docs(docs)
 
-    unprefixed_muse = "custom-muse-secret-token-xyz-999"
-    unprefixed_model = "opaque-model-secret-abc-123"
+    unprefixed_compat = "custom-compat-secret-token-xyz-999"
     settings_with_secrets = clean_extract_env.model_copy(
-        update={
-            "muse_api_key": SecretStr(unprefixed_muse),
-            "model_api_key": SecretStr(unprefixed_model),
-        }
+        update={"llm_api_key": SecretStr(unprefixed_compat)}
     )
 
     long_tail = "X" * 2400
 
     def fake_secret_leak_error(*args: object, **kwargs: object) -> None:
         raise ProviderHTTPError(
-            f"Upstream failed with {unprefixed_muse} and {unprefixed_model}: {long_tail}",
+            f"Upstream failed with {unprefixed_compat}: {long_tail}",
             status_code=502,
             retryable=True,
         )
@@ -996,8 +992,7 @@ def test_non_prefixed_secret_redaction_and_2000_char_reason_detail_bound(
     assert summary.status == "failed"
     assert summary.document_outcomes[0].error_detail is not None
     assert len(summary.document_outcomes[0].error_detail) == 2000
-    assert unprefixed_muse not in summary.document_outcomes[0].error_detail
-    assert unprefixed_model not in summary.document_outcomes[0].error_detail
+    assert unprefixed_compat not in summary.document_outcomes[0].error_detail
 
     with get_connection("extract", settings=clean_extract_env) as conn:
         rq_details = conn.execute(
@@ -1008,8 +1003,7 @@ def test_non_prefixed_secret_redaction_and_2000_char_reason_detail_bound(
     assert len(rq_details) == 6
     for (detail,) in rq_details:
         assert len(detail) <= 2000
-        assert unprefixed_muse not in detail
-        assert unprefixed_model not in detail
+        assert unprefixed_compat not in detail
 
 
 def test_sk_prefixed_non_standard_suffix_secret_completely_redacted(
@@ -1031,24 +1025,24 @@ def test_sk_prefixed_non_standard_suffix_secret_completely_redacted(
     )
     seed_docs(docs)
 
-    custom_muse_secret = "sk-muse.prod/secret123"
-    settings_with_muse_secret = clean_extract_env.model_copy(
-        update={"muse_api_key": SecretStr(custom_muse_secret)}
+    custom_compat_secret = "sk-compat.prod/secret123"
+    settings_with_compat_secret = clean_extract_env.model_copy(
+        update={"llm_api_key": SecretStr(custom_compat_secret)}
     )
 
-    def fake_muse_secret_leak_error(*args: object, **kwargs: object) -> None:
+    def fake_compat_secret_leak_error(*args: object, **kwargs: object) -> None:
         raise ProviderHTTPError(
-            f"Upstream failed with token {custom_muse_secret}",
+            f"Upstream failed with token {custom_compat_secret}",
             status_code=502,
             retryable=True,
         )
 
-    monkeypatch.setattr("extract.engine.call_structured", fake_muse_secret_leak_error)
-    summary = run_extract(manifest_path=manifest_path, settings=settings_with_muse_secret)
+    monkeypatch.setattr("extract.engine.call_structured", fake_compat_secret_leak_error)
+    summary = run_extract(manifest_path=manifest_path, settings=settings_with_compat_secret)
     assert summary.status == "failed"
     error_detail = summary.document_outcomes[0].error_detail
     assert error_detail is not None
-    assert custom_muse_secret not in error_detail
+    assert custom_compat_secret not in error_detail
     assert ".prod/secret123" not in error_detail
     assert "secret123" not in error_detail
     assert "***REDACTED***" in error_detail
@@ -1061,7 +1055,7 @@ def test_sk_prefixed_non_standard_suffix_secret_completely_redacted(
 
     assert len(rq_details) == 6
     for (detail,) in rq_details:
-        assert custom_muse_secret not in detail
+        assert custom_compat_secret not in detail
         assert ".prod/secret123" not in detail
         assert "secret123" not in detail
         assert "***REDACTED***" in detail

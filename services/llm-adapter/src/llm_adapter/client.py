@@ -667,7 +667,7 @@ def call_structured[T: BaseModel](
     repeated exhausted retryable failures.
     """
     resolved_settings = settings if settings is not None else LLMAdapterSettings()
-    api_key = resolve_api_key(request.provider, resolved_settings)
+    api_key = resolve_api_key(resolved_settings)
     check_breaker(request.provider, _breaker_model(request, resolved_settings))
     try:
         response = _call_structured_inner(request, resolved_settings, api_key, http_client)
@@ -686,7 +686,7 @@ async def acall_structured[T: BaseModel](
 ) -> LLMResponse[T]:
     """Async twin of call_structured, with the same circuit breaker."""
     resolved_settings = settings if settings is not None else LLMAdapterSettings()
-    api_key = resolve_api_key(request.provider, resolved_settings)
+    api_key = resolve_api_key(resolved_settings)
     check_breaker(request.provider, _breaker_model(request, resolved_settings))
     try:
         response = await _acall_structured_inner(request, resolved_settings, api_key, http_client)

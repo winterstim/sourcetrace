@@ -85,7 +85,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--runners",
         nargs="+",
         default=list(list_drivers()),
-        help="Runners to execute (e.g. claude codex gemini muse)",
+        help="Runners to execute (e.g. claude codex gemini llm)",
     )
     run_parser.add_argument(
         "--doc-ids",

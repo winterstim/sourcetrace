@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, SecretStr, ValidationError
 
 from llm_adapter.client import compute_prompt_sha256
 from llm_adapter.config import LLMAdapterSettings, resolve_api_key
-from llm_adapter.drivers import parse_retry_after, prepare_muse_json_schema
+from llm_adapter.drivers import parse_retry_after, prepare_compat_json_schema
 from llm_adapter.models import LLMRequest, MediaPart, Message, MissingApiKeyError
 from llm_adapter.pricing import estimate_cost
 
@@ -90,13 +90,13 @@ def test_estimate_cost_all_providers_and_fallback() -> None:
     )
     assert gem_cost == Decimal("0.000088")
 
-    muse_cost, _ = estimate_cost(
-        "meta_muse",
-        "muse-unverified-id",
+    compat_cost, _ = estimate_cost(
+        "openai_compatible",
+        "compat-unverified-id",
         input_tokens=50_000,
         output_tokens=5_000,
     )
-    assert muse_cost == Decimal("0.000000")
+    assert compat_cost == Decimal("0.000000")
 
     unknown_cost, _ = estimate_cost(
         "openai",
@@ -149,8 +149,8 @@ def test_parse_retry_after_variants() -> None:
     assert parse_retry_after(format_datetime(past, usegmt=True)) == 0.0
 
 
-def test_prepare_muse_json_schema_inlines_defs_and_rejects_recursive() -> None:
-    flat = prepare_muse_json_schema(_FlatParent)
+def test_prepare_compat_json_schema_inlines_defs_and_rejects_recursive() -> None:
+    flat = prepare_compat_json_schema(_FlatParent)
     assert "$defs" not in flat
     assert "$ref" not in str(flat)
     assert flat["properties"]["items"]["items"]["properties"]["label"]["type"] == "string"
@@ -158,14 +158,14 @@ def test_prepare_muse_json_schema_inlines_defs_and_rejects_recursive() -> None:
     assert flat["properties"]["primary"]["properties"]["score"]["type"] == "integer"
 
     with pytest.raises(ValueError, match="recursive"):
-        prepare_muse_json_schema(_RecursiveNode)
+        prepare_compat_json_schema(_RecursiveNode)
 
     with pytest.raises(ValueError, match="recursive"):
-        prepare_muse_json_schema(_MutualA)
+        prepare_compat_json_schema(_MutualA)
 
 
 @pytest.mark.parametrize("combinator", ["anyOf", "oneOf", "allOf"])
-def test_prepare_muse_json_schema_rejects_root_combinators(
+def test_prepare_compat_json_schema_rejects_root_combinators(
     monkeypatch: pytest.MonkeyPatch,
     combinator: str,
 ) -> None:
@@ -175,10 +175,10 @@ def test_prepare_muse_json_schema_rejects_root_combinators(
         classmethod(lambda cls: {combinator: [{"type": "object"}, {"type": "null"}]}),
     )
     with pytest.raises(ValueError, match=combinator):
-        prepare_muse_json_schema(_UnionRoot)
+        prepare_compat_json_schema(_UnionRoot)
 
 
-def test_prepare_muse_json_schema_rejects_non_local_and_unresolved_refs(
+def test_prepare_compat_json_schema_rejects_non_local_and_unresolved_refs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -189,7 +189,7 @@ def test_prepare_muse_json_schema_rejects_non_local_and_unresolved_refs(
         ),
     )
     with pytest.raises(ValueError, match="Unsupported external"):
-        prepare_muse_json_schema(_UnionRoot)
+        prepare_compat_json_schema(_UnionRoot)
 
     monkeypatch.setattr(
         _UnionRoot,
@@ -199,37 +199,24 @@ def test_prepare_muse_json_schema_rejects_non_local_and_unresolved_refs(
         ),
     )
     with pytest.raises(ValueError, match="Unresolved"):
-        prepare_muse_json_schema(_UnionRoot)
+        prepare_compat_json_schema(_UnionRoot)
 
 
-def test_meta_muse_key_resolution_precedence(
+def test_resolve_api_key_reads_the_single_llm_api_key(
     isolated_env: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("MODEL_API_KEY", "model-only-key")
-    settings_model_only = LLMAdapterSettings(_env_file=None)
-    assert resolve_api_key("meta_muse", settings_model_only) == "model-only-key"
-
-    monkeypatch.setenv("MUSE_API_KEY", "muse-primary-key")
-    settings_both = LLMAdapterSettings(_env_file=None)
-    assert resolve_api_key("meta_muse", settings_both) == "muse-primary-key"
+    monkeypatch.setenv("LLM_API_KEY", "  the-key  ")
+    settings = LLMAdapterSettings(_env_file=None)
+    assert resolve_api_key(settings) == "the-key"
 
 
 def test_resolve_api_key_rejects_whitespace_only(isolated_env: None) -> None:
-    settings = LLMAdapterSettings(
-        _env_file=None,
-        openai_api_key=SecretStr("   "),
-        muse_api_key=SecretStr("\t\n"),
-        model_api_key=SecretStr("  "),
-    )
-    with pytest.raises(MissingApiKeyError) as oai_exc:
-        resolve_api_key("openai", settings)
-    assert oai_exc.value.env_var == "OPENAI_API_KEY"
-    assert oai_exc.value.retryable is False
-
-    with pytest.raises(MissingApiKeyError) as muse_exc:
-        resolve_api_key("meta_muse", settings)
-    assert muse_exc.value.env_var == "MUSE_API_KEY"
+    settings = LLMAdapterSettings(_env_file=None, llm_api_key=SecretStr("\t\n  "))
+    with pytest.raises(MissingApiKeyError) as exc:
+        resolve_api_key(settings)
+    assert exc.value.env_var == "LLM_API_KEY"
+    assert exc.value.retryable is False
 
 
 def test_import_llm_adapter_never_raises_with_empty_env() -> None:
@@ -239,13 +226,10 @@ def test_import_llm_adapter_never_raises_with_empty_env() -> None:
         if k
         not in {
             "DATABASE_URL",
-            "OPENAI_API_KEY",
-            "ANTHROPIC_API_KEY",
-            "GEMINI_API_KEY",
-            "MUSE_API_KEY",
-            "MODEL_API_KEY",
-            "MUSE_BASE_URL",
-            "MUSE_MODEL",
+            "LLM_PROVIDER",
+            "LLM_MODEL",
+            "LLM_API_KEY",
+            "LLM_BASE_URL",
         }
     }
     proc = subprocess.run(
@@ -259,7 +243,7 @@ def test_import_llm_adapter_never_raises_with_empty_env() -> None:
     assert "imported-ok" in proc.stdout
 
 
-def test_prepare_muse_json_schema_rejects_post_inlining_and_dag_explosion(
+def test_prepare_compat_json_schema_rejects_post_inlining_and_dag_explosion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -273,7 +257,7 @@ def test_prepare_muse_json_schema_rejects_post_inlining_and_dag_explosion(
         ),
     )
     with pytest.raises(ValueError, match="anyOf"):
-        prepare_muse_json_schema(_UnionRoot)
+        prepare_compat_json_schema(_UnionRoot)
 
     dag_defs: dict[str, object] = {
         f"L{i}": {
@@ -292,38 +276,53 @@ def test_prepare_muse_json_schema_rejects_post_inlining_and_dag_explosion(
         classmethod(lambda cls: {"$defs": dag_defs, "$ref": "#/$defs/L0"}),
     )
     with pytest.raises(ValueError, match=r"budget|depth"):
-        prepare_muse_json_schema(_UnionRoot)
+        prepare_compat_json_schema(_UnionRoot)
 
 
 @pytest.mark.parametrize(
     "valid_url",
     [
-        "https://api.meta.ai/v1",
+        "https://llm.example.test/v1",
         "http://localhost:8080/v1",
         "http://127.0.0.1:9000/v1",
     ],
 )
-def test_muse_base_url_accepts_https_and_localhost(valid_url: str) -> None:
+def test_llm_base_url_accepts_https_and_localhost(valid_url: str) -> None:
     settings = LLMAdapterSettings(
-        _env_file=None, env="ci", database_url=None, muse_base_url=valid_url
+        _env_file=None, env="ci", database_url=None, llm_base_url=valid_url
     )
-    assert settings.muse_base_url == valid_url
+    assert settings.llm_base_url == valid_url
 
 
 @pytest.mark.parametrize(
     "invalid_url",
     [
-        "http://api.meta.ai/v1",
-        "ftp://api.meta.ai/v1",
+        "http://llm.example.test/v1",
+        "ftp://llm.example.test/v1",
         "not-a-url",
     ],
 )
-def test_muse_base_url_rejects_insecure_or_invalid(invalid_url: str) -> None:
+def test_llm_base_url_rejects_insecure_or_invalid(invalid_url: str) -> None:
     with pytest.raises(ValidationError):
-        LLMAdapterSettings(_env_file=None, env="ci", database_url=None, muse_base_url=invalid_url)
+        LLMAdapterSettings(_env_file=None, env="ci", database_url=None, llm_base_url=invalid_url)
 
 
 @pytest.mark.parametrize("bad_b64", ["not-valid-base64!!!", "héllo==", "===="])
 def test_media_part_rejects_invalid_base64_and_non_ascii(bad_b64: str) -> None:
     with pytest.raises(ValidationError, match="ASCII base64"):
         MediaPart(mime_type="image/png", data_b64=bad_b64)
+
+
+def test_settings_read_the_four_llm_env_vars(
+    isolated_env: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("LLM_MODEL", "some-model")
+    monkeypatch.setenv("LLM_API_KEY", "some-key")
+    monkeypatch.setenv("LLM_BASE_URL", "https://llm.example.test/v1")
+    settings = LLMAdapterSettings(_env_file=None)
+    assert settings.llm_provider == "openai_compatible"
+    assert settings.llm_model == "some-model"
+    assert settings.llm_base_url == "https://llm.example.test/v1"
+    assert resolve_api_key(settings) == "some-key"

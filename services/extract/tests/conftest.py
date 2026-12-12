@@ -69,13 +69,13 @@ def clean_extract_env(
     monkeypatch.setenv("DATABASE_URL", extract_test_dsn)
     data_dir = tmp_path / "data"
     monkeypatch.setenv("DATA_DIR", str(data_dir))
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-extract-placeholder")
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-extract-placeholder")
 
     settings = ExtractSettings(
         env="ci",
         database_url=SecretStr(extract_test_dsn),
         data_dir=data_dir,
-        openai_api_key=SecretStr("sk-test-extract-placeholder"),
+        llm_api_key=SecretStr("sk-test-extract-placeholder"),
     )
     with get_connection("platform", settings=settings) as conn:
         for schema_name in ("extract", "ingest_docs", "llm_adapter", "platform"):
@@ -162,12 +162,12 @@ def seed_ingest_documents(settings: ExtractSettings, docs: list[DocumentInput]) 
 
 @pytest.fixture(autouse=True)
 def _reset_llm_adapter_process_state() -> Iterator[None]:
-    """Circuit breakers and Muse format memory are per-process; isolate every test."""
+    """Circuit breakers and format memory are per-process; isolate every test."""
     from llm_adapter.breaker import reset_breakers
-    from llm_adapter.drivers import reset_muse_format_memory
+    from llm_adapter.drivers import reset_compat_format_memory
 
     reset_breakers()
-    reset_muse_format_memory()
+    reset_compat_format_memory()
     yield
     reset_breakers()
-    reset_muse_format_memory()
+    reset_compat_format_memory()

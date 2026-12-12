@@ -115,12 +115,20 @@ def golden_manifest_path() -> Path:
 
 @pytest.fixture(autouse=True)
 def _reset_llm_adapter_process_state() -> Iterator[None]:
-    """Circuit breakers and Muse format memory are per-process; isolate every test."""
+    """Circuit breakers and format memory are per-process; isolate every test."""
     from llm_adapter.breaker import reset_breakers
-    from llm_adapter.drivers import reset_muse_format_memory
+    from llm_adapter.drivers import reset_compat_format_memory
 
     reset_breakers()
-    reset_muse_format_memory()
+    reset_compat_format_memory()
     yield
     reset_breakers()
-    reset_muse_format_memory()
+    reset_compat_format_memory()
+
+
+@pytest.fixture(autouse=True)
+def _llm_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the LLM wire protocol and clear any ambient LLM settings for every test."""
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    for var in ("LLM_MODEL", "LLM_API_KEY", "LLM_BASE_URL"):
+        monkeypatch.delenv(var, raising=False)

@@ -37,7 +37,7 @@ from extract.models import (
 )
 from extract.prompts import build_extraction_messages
 from extract.store import load_manifest_documents, resolve_document_path
-from llm_adapter.drivers import prepare_muse_json_schema
+from llm_adapter.drivers import prepare_compat_json_schema
 
 _SAFE_SEGMENT_ST = st.text(
     alphabet=st.characters(whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters="_-"),
@@ -57,7 +57,7 @@ def _make_settings(tmp_path: Path) -> ExtractSettings:
         env="ci",
         database_url=SecretStr("postgres://postgres:postgres@localhost:5432/unused"),
         data_dir=tmp_path / "data",
-        openai_api_key=SecretStr("sk-test-placeholder"),
+        llm_api_key=SecretStr("sk-test-placeholder"),
     )
 
 
@@ -398,10 +398,10 @@ def test_resolve_document_path_precedence_and_missing_cases(
 
 def test_structured_output_schema_flatness_bounds_and_citation_routing() -> None:
     for schema_cls in (ExtractionOutput, ExtractedFieldOutput, CitationOutput):
-        muse_schema = prepare_muse_json_schema(schema_cls)
-        assert "$defs" not in muse_schema
+        compat_schema = prepare_compat_json_schema(schema_cls)
+        assert "$defs" not in compat_schema
         for key in ("anyOf", "oneOf", "allOf"):
-            assert key not in muse_schema
+            assert key not in compat_schema
 
     with pytest.raises(ValidationError):
         CitationOutput(page_num=0, token_ids=["p1_t0000"], source_quote="x")

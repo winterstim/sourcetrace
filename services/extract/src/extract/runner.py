@@ -318,8 +318,8 @@ def run_extract(
         limit=limit,
     )
 
-    extractor_id = f"{provider or resolved_settings.extract_provider}:" + (
-        model or resolved_settings.extract_model
+    extractor_id = f"{provider or resolved_settings.llm_provider}:" + (
+        model or resolved_settings.llm_model
     )
     skipped_docs: list[DocumentInput] = []
     docs_rendered = 0

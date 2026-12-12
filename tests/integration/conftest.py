@@ -71,7 +71,7 @@ def e2e_env(e2e_dsn: str, tmp_path_factory: pytest.TempPathFactory) -> Iterator[
         "DATABASE_URL": e2e_dsn,
         "DATA_DIR": str(root / "data"),
         "LOG_LEVEL": "WARNING",
-        "OPENAI_API_KEY": "sk-test-e2e-placeholder",  # gitleaks:allow
+        "LLM_API_KEY": "sk-test-e2e-placeholder",  # gitleaks:allow
         "LLM_PROVIDER": "openai",
         "LLM_MODEL": "gpt-4o-mini",
         "SEC_USER_AGENT": "SourceTraceE2E/1.0 e2e-role@example.test",
@@ -167,12 +167,12 @@ def mock_network(mock: respx.MockRouter) -> None:
 
 @pytest.fixture(autouse=True)
 def _reset_llm_adapter_process_state() -> Iterator[None]:
-    """Circuit breakers and Muse format memory are per-process; isolate every test."""
+    """Circuit breakers and format memory are per-process; isolate every test."""
     from llm_adapter.breaker import reset_breakers
-    from llm_adapter.drivers import reset_muse_format_memory
+    from llm_adapter.drivers import reset_compat_format_memory
 
     reset_breakers()
-    reset_muse_format_memory()
+    reset_compat_format_memory()
     yield
     reset_breakers()
-    reset_muse_format_memory()
+    reset_compat_format_memory()

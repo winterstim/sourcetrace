@@ -19,8 +19,8 @@ from sourcetrace_platform.runs import RunContext, get_neon_storage_mb, track_run
 
 
 class _RunSettings(BasePlatformSettings):
-    openai_api_key: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None
+    primary_api_key: SecretStr | None = None
+    secondary_api_key: SecretStr | None = None
 
 
 def test_track_run_records_running_completed_and_redacts_failed(
@@ -31,8 +31,8 @@ def test_track_run_records_running_completed_and_redacts_failed(
     settings = _RunSettings(
         env="ci",
         database_url=SecretStr(clean_platform_db),
-        openai_api_key=SecretStr(fake_openai),
-        gemini_api_key=SecretStr(fake_gemini),
+        primary_api_key=SecretStr(fake_openai),
+        secondary_api_key=SecretStr(fake_gemini),
     )
 
     with track_run("extract", trigger="pytest", settings=settings) as run:

@@ -31,7 +31,9 @@ _PROVIDER_CAPABILITIES: dict[ProviderName, ProviderCapabilities] = {
     "openai": ProviderCapabilities(default_mode="native", supports_json_prompt=False),
     "anthropic": ProviderCapabilities(default_mode="native", supports_json_prompt=False),
     "google": ProviderCapabilities(default_mode="native", supports_json_prompt=False),
-    "meta_muse": ProviderCapabilities(default_mode="json_prompt", supports_json_prompt=True),
+    "openai_compatible": ProviderCapabilities(
+        default_mode="json_prompt", supports_json_prompt=True
+    ),
 }
 _MODE_ALIASES: dict[str, StructuredMode] = {
     "native": "native",

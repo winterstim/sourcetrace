@@ -55,7 +55,7 @@ def _settings(**kw: Any) -> LLMAdapterSettings:
     return LLMAdapterSettings(
         env="ci",
         database_url=None,
-        gemini_api_key="k",
+        llm_api_key="k",
         **kw,  # type: ignore[arg-type]
     )
 

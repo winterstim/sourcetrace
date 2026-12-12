@@ -47,37 +47,35 @@ def test_secrets_and_raw_prompts_never_logged_or_leaked_across_providers_and_db(
     caplog: pytest.LogCaptureFixture,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    secret_openai = "sk-super-secret-openai-9999"
-    secret_ant = "anthropic-super-secret-8888"
-    secret_gem = "AIzaSuperSecretGemini7777"
-    secret_muse = "muse-super-secret-6666"
-    secret_model = "model-super-secret-5555"
+    secret_key = "sk-super-secret-key-9999"
     raw_prompt = "CONFIDENTIAL_PROMPT_SHOULD_NOT_BE_LOGGED"
-    raw_bad_payload = '{"flag": "RAW_PAYLOAD_SECRET_' + secret_openai + '"}'
+    raw_bad_payload = '{"flag": "RAW_PAYLOAD_SECRET_' + secret_key + '"}'
 
     settings = LLMAdapterSettings(
         env="ci",
         database_url=SecretStr(clean_llm_adapter_db),
-        openai_api_key=SecretStr(f"  {secret_openai}  "),
-        anthropic_api_key=SecretStr(secret_ant),
-        gemini_api_key=SecretStr(secret_gem),
-        muse_api_key=SecretStr(secret_muse),
-        model_api_key=SecretStr(secret_model),
+        llm_api_key=SecretStr(f"  {secret_key}  "),
+        llm_base_url="https://llm.example.test/v1",
     )
     log_stream = io.StringIO()
     configure_logging("llm_adapter", settings, stream=log_stream)
     run_id = uuid4()
 
     provider_cases: list[tuple[ProviderName, str, str, str]] = [
-        ("openai", "gpt-4o", "https://api.openai.com/v1/responses", secret_openai),
-        ("anthropic", "claude-sonnet-4-5", "https://api.anthropic.com/v1/messages", secret_ant),
+        ("openai", "gpt-4o", "https://api.openai.com/v1/responses", secret_key),
+        ("anthropic", "claude-sonnet-4-5", "https://api.anthropic.com/v1/messages", secret_key),
         (
             "google",
             "gemini-2.5-flash",
             "https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent",
-            secret_gem,
+            secret_key,
         ),
-        ("meta_muse", "meta-muse-v1", "https://api.meta.ai/v1/chat/completions", secret_muse),
+        (
+            "openai_compatible",
+            "compat-model-v1",
+            "https://llm.example.test/v1/chat/completions",
+            secret_key,
+        ),
     ]
 
     error_messages: list[str] = []
@@ -216,11 +214,7 @@ def test_secrets_and_raw_prompts_never_logged_or_leaked_across_providers_and_db(
         ]
     )
     for forbidden in (
-        secret_openai,
-        secret_ant,
-        secret_gem,
-        secret_muse,
-        secret_model,
+        secret_key,
         raw_prompt,
         "RAW_PAYLOAD_SECRET_",
     ):
@@ -310,7 +304,7 @@ def test_contract_models_errors_and_entrypoints() -> None:
     assert expected_exports.issubset(set(llm_adapter.__all__))
 
     assert get_origin(ProviderName) is Literal
-    assert set(get_args(ProviderName)) == {"openai", "anthropic", "google", "meta_muse"}
+    assert set(get_args(ProviderName)) == {"openai", "anthropic", "google", "openai_compatible"}
     assert get_origin(CallerService) is Literal
     assert set(get_args(CallerService)) == {
         "extract",
@@ -384,7 +378,7 @@ def test_contract_models_errors_and_entrypoints() -> None:
     ):
         assert issubclass(err_cls, AdapterError)
 
-    assert MissingApiKeyError("OPENAI_API_KEY").retryable is False
+    assert MissingApiKeyError("LLM_API_KEY").retryable is False
     assert RateLimitError("429").retryable is True
     assert ProviderTimeoutError("timeout").retryable is True
     assert ProviderRefusalError("safety").retryable is False
@@ -398,13 +392,10 @@ def test_contract_models_errors_and_entrypoints() -> None:
     assert next(iter(inspect.signature(acall_structured).parameters.keys())) == "request"
 
     for field_name in (
-        "openai_api_key",
-        "anthropic_api_key",
-        "gemini_api_key",
-        "muse_api_key",
-        "model_api_key",
-        "muse_base_url",
-        "muse_model",
+        "llm_provider",
+        "llm_model",
+        "llm_api_key",
+        "llm_base_url",
     ):
         assert field_name in LLMAdapterSettings.model_fields
 
