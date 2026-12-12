@@ -203,9 +203,11 @@ def _hero(site: SiteData, titles: dict[str, str], site_dir: Path) -> dict[str, o
             page.width,
             page.height,
         )
-        crop_w, crop_h, (rx, ry, rw, rh) = crop_around(
-            site_dir / page.image, site_dir / crop_rel, padded
-        )
+        # The crop is cut from the full-size raster when it is still there: the published page
+        # image is shrunk to fit the page, and a crop of it would be soft.
+        raster = site.page_sources.get((citation.doc_id, citation.page_num))
+        source = raster if raster is not None and raster.is_file() else site_dir / page.image
+        crop_w, crop_h, (rx, ry, rw, rh) = crop_around(source, site_dir / crop_rel, padded)
         return {
             "image": crop_rel,
             "alt": _page_alt(

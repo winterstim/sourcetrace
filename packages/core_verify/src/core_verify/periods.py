@@ -37,6 +37,7 @@ from core_verify.period_dates import (
     parse_dates,
     parse_months,
     parse_span,
+    quarter_label,
     scan_dates,
 )
 from core_verify.table_headers import YEAR_RE, is_header_row
@@ -263,6 +264,14 @@ def _column_span(labels: _Labels) -> Span:
     return Span(dates=tuple(dates), months=months)
 
 
+_PERCENT_RE = re.compile(r"%|\bpercent(?:age)?s?\b", re.IGNORECASE)
+
+
+def _is_percent_column(table: list[list[str]], labels: _Labels, row_i: int, cell_i: int) -> bool:
+    """Whether a column shows percentages, by its header words or by the cell of the row."""
+    return bool(_PERCENT_RE.search(" ".join(labels.covering)) or "%" in table[row_i][cell_i])
+
+
 def _dated_cells(table: list[list[str]], labels: _Labels) -> frozenset[tuple[int, int]]:
     """Header cells of a column that name a date."""
     return frozenset((h, i) for h, i in labels.cells if parse_dates(table[h][i]))
@@ -377,6 +386,15 @@ def _segment_problem(
     return "cited column is a segment column, not the total column of the table"
 
 
+_CAPTION_BREAK_RE = re.compile(r"[.!?][\"')]*\s+(?=[A-Z(\[$])")
+
+
+def _nearest_caption(text: str) -> str:
+    """The last sentence of the words above a table: what captions it, not the paragraph before."""
+    breaks = list(_CAPTION_BREAK_RE.finditer(text))
+    return text[breaks[-1].end() :] if breaks else text
+
+
 def _caption_span(page: ParsedPage | None, layout: TableLayout) -> Span:
     """Period named by the last "ended ..."/"as of ..." phrase right above the table."""
     if page is None:
@@ -385,7 +403,7 @@ def _caption_span(page: ParsedPage | None, layout: TableLayout) -> Span:
         (other.end for other in page.table_layouts or [] if other.end <= layout.start), default=0
     )
     first = max(previous_end, layout.start - _CAPTION_TOKENS)
-    text = " ".join(token.text for token in page.tokens[first : layout.start])
+    text = _nearest_caption(" ".join(token.text for token in page.tokens[first : layout.start]))
     keywords = list(_PERIOD_KEYWORD_RE.finditer(text))
     if not keywords:
         return Span()
@@ -407,7 +425,7 @@ def _caption_text(page: ParsedPage | None, layout: TableLayout) -> str:
         (other.end for other in page.table_layouts or [] if other.end <= layout.start), default=0
     )
     first = max(previous_end, layout.start - _CAPTION_TOKENS)
-    return " ".join(token.text for token in page.tokens[first : layout.start])
+    return _nearest_caption(" ".join(token.text for token in page.tokens[first : layout.start]))
 
 
 def _duration_problem(
@@ -537,12 +555,28 @@ def _judge_cell(
         cited_date = col_span.dates[0]
     elif not col_span.dates and own_section is not None and len(own_section.dates) == 1:
         cited_date = own_section.dates[0]
+    quarter_ok = False
+    if cited_date is None and not col_span.dates and own_section is None:
+        label = quarter_label(" ".join(labels.covering))
+        if (
+            label is not None
+            and doc is not None
+            and doc.known
+            and doc.end is not None
+            and doc.expected_months == 3
+            and label[0] == (doc.end.month - 1) // 3 + 1
+        ):
+            cited_date = PartialDate(label[1])
+            col_span = Span(dates=(cited_date,), months=frozenset({3}))
+            quarter_ok = True
     months = set(col_span.months)
     if own_section is not None:
         months |= own_section.months
 
     table_dates: list[PartialDate] = [d for _r, sp in sections for d in sp.dates]
     table_months: set[int] = set(months)
+    if quarter_ok and cited_date is not None:
+        table_dates.append(cited_date)
     for _r, sp in sections:
         table_months |= sp.months
     for a, b in [(0, header_rows), *runs]:
@@ -557,7 +591,7 @@ def _judge_cell(
         other = _column_span(other_labels)
         table_dates.extend(other.dates)
         table_months |= other.months
-        if vc != cell_i and own_dated:
+        if vc != cell_i and own_dated and not _is_percent_column(table, other_labels, row_i, vc):
             other_dated = _dated_cells(table, other_labels)
             if (
                 other_dated
@@ -591,7 +625,11 @@ def _judge_cell(
         [*labels.covering, *([table[r][0] for r, _sp in sections if block_start <= r < row_i])]
     )
     own_dates = [*col_span.dates, *(own_section.dates if own_section is not None else ())]
-    if _PARTIAL_PERIOD_RE.search(own_text) and not any(d.is_full() for d in own_dates):
+    if (
+        _PARTIAL_PERIOD_RE.search(own_text)
+        and not quarter_ok
+        and not any(d.is_full() for d in own_dates)
+    ):
         return Judgement("cited column is a quarter or a running total without a full date")
 
     newest = max(table_dates, key=PartialDate.key)

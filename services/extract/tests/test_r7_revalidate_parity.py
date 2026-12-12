@@ -105,3 +105,13 @@ def test_revalidation_passes_the_period_record_to_the_guards(
     monkeypatch.setattr("extract.runner.fetch_documents_by_ids", lambda *_a, **_k: [with_record])
     result = revalidate_verified(settings=clean_extract_env, dry_run=True)
     assert (result.values_checked, result.values_demoted) == (1, demoted)
+
+
+def test_revalidation_skips_a_missing_source_file_without_failing(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+) -> None:
+    doc = _seed(clean_extract_env, seed_docs)
+    doc.file_path.unlink()
+    result = revalidate_verified(settings=clean_extract_env, dry_run=True)
+    assert (result.docs_failed, result.docs_skipped, result.docs_checked) == (0, 1, 0)

@@ -91,9 +91,6 @@ class FieldLabels:
     # "consolidated" (articles, possessives); and patterns of what may not follow the amount.
     prose_neutral_words: tuple[str, ...] = ()
     prose_after_deny: tuple[str, ...] = ()
-    # Words that, anywhere after the amount in a sentence (once the period it is stated for
-    # and an "as of <date>" are taken away), say the amount covers only a part of the whole.
-    prose_tail_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.row_patterns:
@@ -107,7 +104,6 @@ class FieldLabels:
             *self.total_caption_deny,
             *self.neutral_headings,
             *self.prose_after_deny,
-            *self.prose_tail_deny,
         ):
             re.compile(pattern)
 
@@ -357,17 +353,58 @@ def _strip_dated_clauses(tail: str) -> str:
             return " ".join(text.split()).strip(" ,;:")
 
 
+class ScopeProblem(str):
+    """A problem found in what follows an amount: the sentence limits it to part of the whole."""
+
+
+_TAIL_CLAUSE_END_RE = re.compile(r",|;|\(|\bdriven\b|\bwhich\b|\bprimarily\b|\bdue to\b")
+_TAIL_SCOPING_RE = re.compile(
+    r"^(?:(?:was |were |is |are )?(?:generated|held|earned|derived)"
+    r"|in|from|for|within|across|at|by|attributable|related"
+    r"|of which|of whom|excluding|excluded|except|other than|on an? [\w -]{0,40}?basis|only|alone"
+    r"|limited to|relating)\b"
+)
+_TAIL_COMPARISON_RE = re.compile(
+    r"^(?:compared|up from|down from|versus|vs\.?|as compared|an increase|a decrease)\b"
+)
+_TAIL_PLAIN_RE = re.compile(
+    r"^(?:in (?:line with|accordance with|total|the aggregate|aggregate)|for the (?:full )?year)\b"
+)
+_TAIL_PERIOD_FILLER = frozenset(
+    {"in", "for", "at", "by", "within", "the", "year", "ended", "period", "of", "and"}
+)
+
+
+def _first_clause(rest: str) -> str:
+    """The text of a tail up to its first comma, semicolon, bracket or explaining phrase."""
+    end = _TAIL_CLAUSE_END_RE.search(rest)
+    return (rest[: end.start()] if end else rest).strip(" ,;:")
+
+
+def _tail_scope_problem(rest: str) -> str | None:
+    """Why the first clause of a tail narrows the amount to a part, or None."""
+    dateless = rest
+    for start, end, _ in reversed(scan_dates(rest)):
+        dateless = f"{dateless[:start]} {dateless[end:]}"
+    plain = " ".join(dateless.split()).strip(" ,;:")
+    clause = plain if re.match(r"of (?:which|whom)\b", plain) else _first_clause(plain)
+    if not clause or not _TAIL_SCOPING_RE.match(clause):
+        return None
+    if _TAIL_COMPARISON_RE.match(clause) or _TAIL_PLAIN_RE.match(clause):
+        return None
+    if all(word in _TAIL_PERIOD_FILLER for word in clause.split()):
+        return None
+    return f"the amount is limited by {clause!r} after it"
+
+
 def prose_tail_problem(sentence: str, tail: str, labels: FieldLabels) -> str | None:
     """Why what follows an amount in its sentence limits it to part of the whole, or None."""
     denied = labels.denies(sentence)
     if denied is not None:
         return f"the sentence says {denied!r}, so this is not the reported figure"
     rest = _strip_dated_clauses(tail)
-    for pattern in _compiled(labels.prose_tail_deny):
-        found = pattern.search(rest)
-        if found:
-            return f"the amount is limited by {found.group(0)!r} after it"
-    return None
+    scoped = _tail_scope_problem(rest)
+    return ScopeProblem(scoped) if scoped is not None else None
 
 
 def _words_before_phrase_ok(before: str, neutral: set[str]) -> bool:
@@ -515,7 +552,11 @@ def apply_label_guard(
                     proposed_value=candidate.value,
                     proposed_citation=candidate.citation,
                     reason_code=ReasonCode.VALUE_MISMATCH,
-                    reason_detail=f"Label mismatch: {problem}",
+                    reason_detail=(
+                        f"Scope mismatch: {problem}"
+                        if isinstance(problem, ScopeProblem)
+                        else f"Label mismatch: {problem}"
+                    ),
                 )
             )
     return safe, rejected

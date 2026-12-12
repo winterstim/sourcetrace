@@ -35,6 +35,7 @@ REASON_LABELS = {
     "PERIOD_MISMATCH": "Cited column is not the reporting period",
     "SEGMENT_MISMATCH": "Cited column is a segment, not the total",
     "LABEL_MISMATCH": "Cited row does not name the field",
+    "SCOPE_MISMATCH": "Cited sentence limits the amount to part of the whole",
     "DATE_AMBIGUOUS": "The date could be read more than one way",
     "OCR_LOW_CONFIDENCE": "The scan was too hard to read reliably",
     "SCALE_UNVERIFIED": "The units of the table (thousands, millions) could not be confirmed",

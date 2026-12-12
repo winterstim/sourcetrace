@@ -185,6 +185,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {
                     "docs_checked": result.docs_checked,
                     "docs_failed": result.docs_failed,
+                    "docs_skipped": result.docs_skipped,
                     "values_checked": result.values_checked,
                     "values_kept": result.values_kept,
                     "values_demoted": result.values_demoted,

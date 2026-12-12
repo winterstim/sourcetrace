@@ -37,6 +37,8 @@ class SiteData:
     metrics: SiteMetrics | None = None
     benchmark: list[SiteBenchmarkRow] = field(default_factory=list)
     missing_pages: list[tuple[str, int]] = field(default_factory=list)
+    # The full-size page rasters the published WebPs were made from, for sharper crops.
+    page_sources: dict[tuple[str, int], Path] = field(default_factory=dict)
 
 
 def compute_metrics(data: ReportData) -> SiteMetrics:
@@ -169,6 +171,7 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
         if source is None:
             result.missing_pages.append(key)
             continue
+        result.page_sources[key] = source
         name = page_asset_name(fact.doc_id, fact.page_num)
         page_w, page_h = convert_page_to_webp(source, site_dir / PAGES_SUBDIR / name)
         pages[key] = SitePage(

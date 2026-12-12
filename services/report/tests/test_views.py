@@ -90,6 +90,7 @@ def test_review_summary_tells_period_and_segment_rejections_from_value_mismatche
     seed.review(doc, "f.c", "VALUE_MISMATCH", "Label mismatch: row label does not name the field")
     seed.review(doc, "f.d", "VALUE_MISMATCH", "Numeric value 5 does not match cited tokens '6'")
     seed.review(doc, "f.e", "VALUE_MISMATCH", "Period mismatch: cited column is 2023")
+    seed.review(doc, "f.g", "VALUE_MISMATCH", "Scope mismatch: the amount is limited by 'in asia'")
     rows = conn.execute(
         "SELECT source_service, reason_code, item_count FROM report.v_review_queue_summary "
         "ORDER BY 1, 2"
@@ -97,6 +98,7 @@ def test_review_summary_tells_period_and_segment_rejections_from_value_mismatche
     assert rows == [
         ("extract", "LABEL_MISMATCH", 1),
         ("extract", "PERIOD_MISMATCH", 2),
+        ("extract", "SCOPE_MISMATCH", 1),
         ("extract", "SEGMENT_MISMATCH", 1),
         ("extract", "VALUE_MISMATCH", 1),
     ]

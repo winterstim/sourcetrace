@@ -5,8 +5,6 @@ from pathlib import Path
 import pytest
 from test_r7_guard_fixtures import _same, verified
 
-from core_verify import GUARD_VERSION
-
 _YEAR = "for the year ended December 31, 2025"
 
 _SCOPED_TAILS = [
@@ -63,10 +61,6 @@ def test_plain_tails_still_verify(tmp_path: Path, sentence: str, field: str) -> 
     got = verified(tmp_path, f"<p>{sentence}</p>")
     first = "$" + sentence.split("$")[1].split()[0]
     assert (field, first) in got, got
-
-
-def test_guard_version_is_r9() -> None:
-    assert GUARD_VERSION == "2026.12.12-8"
 
 
 # --- caption durations over year-only headers ---------------------------------------------------

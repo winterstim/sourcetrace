@@ -87,8 +87,9 @@ def test_stored_values_are_revalidated_before_extraction() -> None:
     names = [step.get("name") for step in build["steps"]]
     assert names.index("Revalidate stored values") < names.index("Extract and verify values")
     revalidate = _step(build, "Revalidate stored values")
-    extract = _step(build, "Extract and verify values")
     assert revalidate["run"] == "uv run python -m extract revalidate"
-    assert revalidate["env"] == extract["env"]
+    assert set(revalidate["env"]) == {"ENV", "DATABASE_URL"}
+    assert revalidate["env"]["DATABASE_URL"] == "${{ secrets.DATABASE_URL }}"
+    assert "extract" not in revalidate["env"]
     assert not revalidate.get("continue-on-error")
     assert names.index("Revalidate stored values") > names.index("Sync company registries")

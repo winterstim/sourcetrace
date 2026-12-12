@@ -65,20 +65,12 @@ jobs:
         run: uv run python -m registry_sync sync --source all
 
       # Re-check every stored value against the current guards before new documents are read, so
-      # a value that no longer passes is not published. It makes no model calls; if it fails the
-      # job fails and nothing is deployed.
+      # a value that no longer passes is not published. It makes no model calls and needs no
+      # model keys. A missing source file is skipped with a warning; any other error fails the job.
       - name: Revalidate stored values
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'google' }}
-          EXTRACT_MODEL: ${{ vars.EXTRACT_MODEL || 'gemini-3.1-flash-lite' }}
-          EXTRACT_REQUESTS_PER_MINUTE: "9"
-          EXTRACT_RETRY_MAX_TOTAL_WAIT_S: "300"
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
-          MUSE_BASE_URL: https://api.meta.ai/v1
-          MUSE_MODEL: ${{ vars.MUSE_MODEL }}
         run: uv run python -m extract revalidate
 
       # Extraction may fail (quota, provider outage). The report below then builds from the last

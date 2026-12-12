@@ -49,10 +49,23 @@ _DURATION_RES: tuple[tuple[re.Pattern[str], int], ...] = tuple(
         (r"\b(?:52|53|fifty[-\s]two|fifty[-\s]three)\s+weeks?\b", 12),
         (r"\b(?:fiscal\s+)?years?\s+ended\b|\bfor\s+the\s+(?:fiscal\s+)?years?\b", 12),
         (r"\bquarters?\s+ended\b|\bquarterly\s+period\b", 3),
-        (r"\bfy\s*'?\d{2,4}\b|\bfiscal\s+(?:year\s+)?(?:19|20)\d{2}\b", 12),
-        (r"\byear\s+(?:19|20)\d{2}\b|\bfull[- ]year\b|\b(?:ttm|ltm)\b", 12),
         (r"\b(?:1h|h1|2h|h2|first\s+half|second\s+half)\b", 6),
     )
+)
+# A year named by its fiscal label ("FY26", "fiscal 2025", "year 2025", "TTM") is twelve months
+# only when the same text names no quarter, half or part of a year.
+_FISCAL_YEAR_RE = re.compile(
+    r"\bfy\s*'?\d{2,4}\b|\bfiscal\s+(?:year\s+)?(?:19|20)\d{2}\b"
+    r"|\byear\s+(?:19|20)\d{2}\b|\bfull[- ]year\b|\b(?:ttm|ltm)\b",
+    re.IGNORECASE,
+)
+_PART_OF_YEAR_RE = re.compile(
+    r"\bq[1-4]\b|\bquarters?\b|\bquarterly\b|\bhalf\b|\b[hH][12]\b|\b[12][hH]\b|\bytd\b"
+    r"|\b(?:three|3|six|6|nine|9)\s+months?\b|\b(?:13|26|39)\s+weeks?\b",
+    re.IGNORECASE,
+)
+_QUARTER_LABEL_RE = re.compile(
+    r"\bq([1-4])\s*[-/]?\s*(?:fy|fiscal)?\s*'?((?:19|20)?\d{2})\b", re.IGNORECASE
 )
 _FORM_RE = re.compile(r"\bform\s+10-?\s*([qk])\b", re.IGNORECASE)
 _COVER_RE = re.compile(
@@ -168,7 +181,19 @@ def parse_dates(text: str) -> list[PartialDate]:
 
 def parse_months(text: str) -> frozenset[int]:
     """Period lengths, in months, named in ``text`` ("nine months", "39 weeks", "year ended")."""
-    return frozenset(months for pattern, months in _DURATION_RES if pattern.search(text))
+    found = {months for pattern, months in _DURATION_RES if pattern.search(text)}
+    if _FISCAL_YEAR_RE.search(text) and not _PART_OF_YEAR_RE.search(text):
+        found.add(12)
+    return frozenset(found)
+
+
+def quarter_label(text: str) -> tuple[int, int] | None:
+    """(quarter, year) of a lone "Q3 FY26" style label, or None when there is not exactly one."""
+    found = {(int(m.group(1)), int(m.group(2))) for m in _QUARTER_LABEL_RE.finditer(text)}
+    if len(found) != 1:
+        return None
+    quarter, year = found.pop()
+    return quarter, year if year >= 100 else 2000 + year
 
 
 def parse_span(text: str) -> Span:

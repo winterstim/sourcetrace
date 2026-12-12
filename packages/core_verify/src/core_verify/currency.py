@@ -20,6 +20,7 @@ from core_verify.models import (
 )
 from core_verify.periods import locate_cell
 from core_verify.prose import has_digit, is_prose_citation, sentence_of, token_indexes
+from core_verify.table_headers import is_header_row
 
 _SYMBOLS = {
     "€": {"EUR"},
@@ -65,16 +66,16 @@ _NAMES = (
     (r"\bshekels?\b|\bsheqalim\b", {"ILS"}),
     (r"\bnaira\b", {"NGN"}),
 )
+# Codes that are also common tickers, acronyms or words (NIO, SAR, COP, PHP, SCR, SDG ...) are
+# left out: reading them as money would reject figures of companies that merely mention them.
 _ISO = frozenset(
     [
         "AED",
         "AFN",
         "AOA",
-        "ARS",
         "AUD",
         "AWG",
         "AZN",
-        "BAM",
         "BBD",
         "BDT",
         "BGN",
@@ -88,24 +89,18 @@ _ISO = frozenset(
         "BYN",
         "BZD",
         "CAD",
-        "CDF",
         "CHF",
         "CLP",
         "CNY",
-        "COP",
-        "CRC",
         "CZK",
         "DJF",
         "DKK",
-        "DOP",
         "DZD",
         "EGP",
         "ERN",
-        "ETB",
         "EUR",
         "FJD",
         "GBP",
-        "GEL",
         "GHS",
         "GIP",
         "GMD",
@@ -139,40 +134,27 @@ _ISO = frozenset(
         "LRD",
         "LSL",
         "LYD",
-        "MAD",
         "MDL",
         "MGA",
         "MKD",
         "MMK",
-        "MNT",
-        "MUR",
         "MVR",
         "MWK",
         "MXN",
         "MYR",
         "MZN",
-        "NAD",
         "NGN",
-        "NIO",
         "NOK",
-        "NPR",
         "NZD",
         "OMR",
         "PAB",
         "PGK",
-        "PHP",
         "PKR",
-        "PLN",
         "PYG",
         "QAR",
-        "RON",
-        "RSD",
         "RUB",
         "RWF",
-        "SAR",
         "SBD",
-        "SCR",
-        "SDG",
         "SEK",
         "SGD",
         "SLL",
@@ -181,7 +163,6 @@ _ISO = frozenset(
         "TJS",
         "TMT",
         "TND",
-        "TTD",
         "TWD",
         "TZS",
         "UAH",
@@ -204,11 +185,19 @@ _ISO = frozenset(
     ]
 )
 _ISO_RE = re.compile(r"(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])")
+_ISO_BEFORE_NUMBER_RE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s?[$€£¥]?\s?\(?\d")
+_ISO_AFTER_NUMBER_RE = re.compile(
+    r"\d\)?\s?(?:[mbk]n?|million|billion|thousand)?\s?([A-Z]{3})(?![A-Za-z])"
+)
 _WINDOW_TOKENS = 30
 
 
-def currencies_named(text: str, *, names: bool = True) -> set[str]:
-    """ISO codes of the currencies that ``text`` names by symbol, code and, if asked, name."""
+def currencies_named(text: str, *, names: bool = True, iso: str = "any") -> set[str]:
+    """ISO codes of the currencies that ``text`` names by symbol, code and, if asked, name.
+
+    ``iso`` says where an upper-case ISO code counts: "any" (a caption or scale note),
+    "adjacent" (only right before or after a number) or "none".
+    """
     found: set[str] = set()
     lowered = text.casefold()
     for symbol, codes in _SYMBOLS.items():
@@ -217,7 +206,16 @@ def currencies_named(text: str, *, names: bool = True) -> set[str]:
     for pattern, codes in _NAMES if names else ():
         if re.search(pattern, lowered):
             found |= codes
-    for code in _ISO_RE.findall(text):
+    if iso == "any":
+        written = _ISO_RE.findall(text)
+    elif iso == "adjacent":
+        written = [
+            *_ISO_BEFORE_NUMBER_RE.findall(text),
+            *_ISO_AFTER_NUMBER_RE.findall(text),
+        ]
+    else:
+        written = []
+    for code in written:
         if code in _ISO:
             found.add("CNY" if code == "RMB" else code)
     return found
@@ -230,16 +228,27 @@ def _named_around(page: ParsedPage, cited: list[int]) -> set[str]:
     located = locate_cell(page, cited) if layouts is not None else None
     if located is not None and layouts is not None:
         t, _row, _cell = located
-        table_text = " ".join(" ".join(row) for row in page.tables[t])
+        table = page.tables[t]
+        table_text = " ".join(" ".join(row) for row in table)
+        header_rows = 0
+        while header_rows < len(table) and is_header_row(table[header_rows]):
+            header_rows += 1
+        header_text = " ".join(" ".join(row) for row in table[:header_rows])
+        body_text = " ".join(" ".join(row[1:]) for row in table[header_rows:])
         layout = layouts[t]
         start = max(0, layout.start - _WINDOW_TOKENS)
         near = " ".join(tok.text for tok in page.tokens[start : layout.start])
-        return currencies_named(f"{caption_of(page, layout)} {near}") | currencies_named(
-            table_text, names=False
+        return (
+            currencies_named(f"{caption_of(page, layout)} {near}")
+            | currencies_named(table_text, names=False, iso="none")
+            | currencies_named(header_text, names=False)
+            | currencies_named(body_text, names=False, iso="adjacent")
         )
     if layouts is None or is_prose_citation(page, cited):
         numeric = [i for i in cited if has_digit(page.tokens[i].text)]
-        return currencies_named(sentence_of(page, numeric[0])) if numeric else set()
+        if not numeric:
+            return set()
+        return currencies_named(sentence_of(page, numeric[0]), iso="adjacent")
     return set()
 
 

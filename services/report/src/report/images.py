@@ -48,6 +48,7 @@ def convert_page_to_webp(source: Path, dest: Path) -> tuple[int, int]:
 HERO_WINDOW = (0.34, 0.12)  # crop width and height as fractions of the page
 HERO_MIN_WIDTH = 816  # the crop is written at least this wide, and at least twice its native size
 HERO_SCALE = 2.0
+HERO_MAX_WIDTH = 1600  # a crop of a large raster is not enlarged past this width
 MIN_BOX_PX = (10.0, 8.0)  # smallest highlight drawn, in page-image pixels
 
 
@@ -79,6 +80,8 @@ def crop_around(
     # The crop is shown larger than the page itself, so it is resampled once here rather than
     # stretched by the browser.
     scale = max(HERO_SCALE, HERO_MIN_WIDTH / max(1, crop.width))
+    scale = min(scale, max(HERO_MAX_WIDTH, HERO_MIN_WIDTH) / max(1, crop.width))
+    scale = max(scale, HERO_MIN_WIDTH / max(1, crop.width))
     crop = crop.resize(
         (round(crop.width * scale), round(crop.height * scale)), Image.Resampling.LANCZOS
     )

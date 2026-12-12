@@ -215,4 +215,21 @@ def test_rejections_of_the_wrong_column_have_their_own_plain_labels() -> None:
     assert reason_label("PERIOD_MISMATCH") == "Cited column is not the reporting period"
     assert reason_label("SEGMENT_MISMATCH") == "Cited column is a segment, not the total"
     assert reason_label("LABEL_MISMATCH") == "Cited row does not name the field"
+    assert reason_label("SCOPE_MISMATCH") == "Cited sentence limits the amount to part of the whole"
     assert reason_label("VALUE_MISMATCH") == "The value did not match the cited words"
+
+
+def test_hero_crop_is_cut_from_the_full_size_page_raster(
+    report_settings: ReportSettings, seed: Seeder
+) -> None:
+    doc = seed.document("sharp")
+    seed.value(doc, "cash", "56,334", normalized=_norm("56334", 1_000_000), currency="USD")
+    build_report(report_settings, target="html")
+    heroes = list((_site(report_settings) / "assets" / "pages").glob("*_hero.webp"))
+    assert len(heroes) == 1
+    from PIL import Image
+
+    with Image.open(heroes[0]) as image:
+        # the 1700 px raster gives a 578 px crop shown at twice its size; the 1200 px WebP
+        # would give 408 px at twice its size, which is 816
+        assert image.width > 816
