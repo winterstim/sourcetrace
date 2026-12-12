@@ -80,3 +80,15 @@ def test_report_steps_get_the_sec_user_agent_and_sheet_failures_do_not_block_dep
     assert sheet["env"]["SEC_USER_AGENT"] == "${{ secrets.SEC_USER_AGENT }}"
     names = [step.get("name") for step in build["steps"]]
     assert names.index("Upload site") < names.index("Publish the Google Sheet")
+
+
+def test_stored_values_are_revalidated_before_extraction() -> None:
+    build = _load("daily-pipeline.yml")["jobs"]["build"]
+    names = [step.get("name") for step in build["steps"]]
+    assert names.index("Revalidate stored values") < names.index("Extract and verify values")
+    revalidate = _step(build, "Revalidate stored values")
+    extract = _step(build, "Extract and verify values")
+    assert revalidate["run"] == "uv run python -m extract revalidate"
+    assert revalidate["env"] == extract["env"]
+    assert not revalidate.get("continue-on-error")
+    assert names.index("Revalidate stored values") > names.index("Sync company registries")

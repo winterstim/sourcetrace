@@ -598,7 +598,37 @@ _WHITE_RE = re.compile(
 _ZERO_SIZE_RE = re.compile(r"^0(?:\.0+)?(?:px|pt|em|rem|%|)$", re.IGNORECASE)
 _FAR_NEGATIVE_RE = re.compile(r"^-\s*(\d{3,})(?:\.\d+)?(?:px|pt|em|rem|ex|%|in|cm|mm|)$")
 _VISUALLY_HIDDEN_CLASS_RE = re.compile(r"hidden|sr-only|visually|offscreen", re.IGNORECASE)
+_TINY_FONT_RE = re.compile(r"^(\d*\.?\d+)(px|pt|em|rem)$")
+_CLIP_PATH_RE = re.compile(r"^(?:inset\(\s*(?:50|100)%|rect\(\s*0)")
+_CLIP_RECT_RE = re.compile(r"^rect\(\s*0\w*[,\s]+0\w*[,\s]+0\w*[,\s]+0")
+_SCALE_ZERO_RE = re.compile(
+    r"\bscale[xy]?\(\s*0(?:\.0+)?\s*(?:,\s*0(?:\.0+)?\s*)?\)", re.IGNORECASE
+)
+_HIDDEN_CLASSES = frozenset(
+    {"d-none", "hidden", "sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text"}
+)
 _HIDDEN_TAGS = frozenset({"ix:header", "ix:hidden"})
+
+
+def _tiny_font(value: str) -> bool:
+    found = _TINY_FONT_RE.match(value)
+    if found is None:
+        return False
+    size, unit = float(found.group(1)), found.group(2)
+    return size <= (1.0 if unit in ("px", "pt") else 0.1)
+
+
+def _clipped_away(style: dict[str, str]) -> bool:
+    return bool(_CLIP_PATH_RE.match(style.get("clip-path", ""))) or bool(
+        _CLIP_RECT_RE.match(style.get("clip", ""))
+    )
+
+
+def _collapsed(style: dict[str, str]) -> bool:
+    """A box with no height or no width that cuts off what overflows it."""
+    if not style.get("overflow", "").startswith("hidden"):
+        return False
+    return any(_ZERO_SIZE_RE.match(style.get(k, "x")) for k in ("height", "width"))
 
 
 def _style_of(tag: Tag) -> dict[str, str]:
@@ -641,7 +671,13 @@ def _is_hidden(tag: Tag) -> bool:
         display.startswith("none")
         or visibility.startswith(("hidden", "collapse"))
         or bool(_ZERO_SIZE_RE.match(style.get("font-size", "x")))
+        or _tiny_font(style.get("font-size", ""))
         or style.get("opacity", "") == "0"
+        or style.get("color", "").startswith("transparent")
+        or style.get("mso-hide", "").startswith("all")
+        or bool(_SCALE_ZERO_RE.search(style.get("transform", "")))
+        or _clipped_away(style)
+        or _collapsed(style)
         or (style.get("max-height", "") == "0" and style.get("overflow", "").startswith("hidden"))
     )
     if not hidden_by_style and style.get("position", "").startswith(("absolute", "fixed")):
@@ -652,6 +688,14 @@ def _is_hidden(tag: Tag) -> bool:
         hidden_by_style = True
     if not hidden_by_style and _WHITE_RE.match(style.get("color", "")):
         hidden_by_style = not _has_dark_background(tag)
+    if not hidden_by_style and tag.name == "font":
+        color = str(tag.attrs.get("color", "")).strip()
+        if _WHITE_RE.match(color):
+            hidden_by_style = not _has_dark_background(tag)
+    if not hidden_by_style and _HIDDEN_CLASSES & {
+        c.casefold() for c in (tag.attrs.get("class") or [])
+    }:
+        hidden_by_style = True
     if hidden_by_style or "hidden" in tag.attrs:
         return True
     if str(tag.attrs.get("aria-hidden", "")).casefold() == "true":

@@ -45,6 +45,7 @@ class FieldSpec:
     neutral_headings: tuple[str, ...] = ()
     prose_neutral_words: tuple[str, ...] = ()
     prose_after_deny: tuple[str, ...] = ()
+    prose_tail_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.metadata_key is not None and self.value_type not in ("string", "date"):
@@ -85,6 +86,7 @@ class DocTypeSpec:
                 neutral_headings=f.neutral_headings,
                 prose_neutral_words=f.prose_neutral_words,
                 prose_after_deny=f.prose_after_deny,
+                prose_tail_deny=f.prose_tail_deny,
             )
             for f in self.fields
             if f.row_label_patterns

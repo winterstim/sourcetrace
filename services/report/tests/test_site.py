@@ -58,6 +58,10 @@ def test_document_page_has_highlight_rects_and_value_links(built: tuple[Path, st
     assert 'x="0.620000" y="0.810000" width="0.160000" height="0.030000"' in html
     assert 'href="#f-invoice.total"' in html
     assert f"../assets/pages/{doc}_p1.webp" in html
+    # every page image can be opened at full size in a new tab
+    for page in (1, 2):
+        link = f'<a class="zoom" href="../assets/pages/{doc}_p{page}.webp" target="_blank"'
+        assert link in html
 
 
 def test_index_has_every_section_and_no_upload(built: tuple[Path, str]) -> None:

@@ -91,6 +91,9 @@ class FieldLabels:
     # "consolidated" (articles, possessives); and patterns of what may not follow the amount.
     prose_neutral_words: tuple[str, ...] = ()
     prose_after_deny: tuple[str, ...] = ()
+    # Words that, anywhere after the amount in a sentence (once the period it is stated for
+    # and an "as of <date>" are taken away), say the amount covers only a part of the whole.
+    prose_tail_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.row_patterns:
@@ -104,6 +107,7 @@ class FieldLabels:
             *self.total_caption_deny,
             *self.neutral_headings,
             *self.prose_after_deny,
+            *self.prose_tail_deny,
         ):
             re.compile(pattern)
 
@@ -321,6 +325,51 @@ def cell_label_problem(
     return f"{label!r} has no heading or caption that names the whole field"
 
 
+_PROSE_TAIL_TOKENS = 60
+_PROSE_ASOF_RE = re.compile(r"\b(?:as of|as at|at|on)\s*$")
+
+
+def _prose_tail(page: ParsedPage, last: int) -> str:
+    """The rest of the sentence after the amount at token ``last``, as printed."""
+    texts = [t.text for t in page.tokens[last + 1 : last + 1 + _PROSE_TAIL_TOKENS]]
+    tail = " ".join(texts)
+    end = _SENTENCE_END_RE.search(tail)
+    if end:
+        tail = tail[: end.start() + 1]
+    return tail.strip().rstrip(".!?").strip()
+
+
+def _strip_dated_clauses(tail: str) -> str:
+    """Take the period the amount is stated for and any "as of <date>" out of a tail."""
+    text = " ".join(unicodedata.normalize("NFKC", tail).casefold().split()).lstrip(" ,;:")
+    clause = _PROSE_PERIOD_CLAUSE_RE.match(text)
+    if clause is not None:
+        dates = [d for d in scan_dates(text) if d[0] >= clause.end()]
+        if dates:
+            text = text[dates[0][1] :]
+    while True:
+        for start, end, _ in scan_dates(text):
+            lead = _PROSE_ASOF_RE.search(text[:start])
+            if lead is not None:
+                text = f"{text[: lead.start()]} {text[end:]}"
+                break
+        else:
+            return " ".join(text.split()).strip(" ,;:")
+
+
+def prose_tail_problem(sentence: str, tail: str, labels: FieldLabels) -> str | None:
+    """Why what follows an amount in its sentence limits it to part of the whole, or None."""
+    denied = labels.denies(sentence)
+    if denied is not None:
+        return f"the sentence says {denied!r}, so this is not the reported figure"
+    rest = _strip_dated_clauses(tail)
+    for pattern in _compiled(labels.prose_tail_deny):
+        found = pattern.search(rest)
+        if found:
+            return f"the amount is limited by {found.group(0)!r} after it"
+    return None
+
+
 def _words_before_phrase_ok(before: str, neutral: set[str]) -> bool:
     """Whether nothing but a plain lead-in stands before the field name in a sentence."""
     words = before.split()
@@ -376,7 +425,9 @@ def prose_label_problem(page: ParsedPage, cited: list[int], labels: FieldLabels)
         return "the amount is said to have been set aside or held, not reported"
     if any(re.match(pattern, after) for pattern in deny):
         return "the amount is qualified by what follows it"
-    return None
+    amount = " ".join(page.tokens[i].text for i in range(first, last + 1))
+    tail = _prose_tail(page, last)
+    return prose_tail_problem(f"{before_text} {amount} {tail}", tail, labels)
 
 
 def line_label_problem(page: ParsedPage, cited: list[int], labels: FieldLabels) -> str | None:

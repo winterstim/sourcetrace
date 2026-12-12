@@ -46,6 +46,8 @@ def convert_page_to_webp(source: Path, dest: Path) -> tuple[int, int]:
 
 
 HERO_WINDOW = (0.34, 0.12)  # crop width and height as fractions of the page
+HERO_MIN_WIDTH = 816  # the crop is written at least this wide, and at least twice its native size
+HERO_SCALE = 2.0
 MIN_BOX_PX = (10.0, 8.0)  # smallest highlight drawn, in page-image pixels
 
 
@@ -73,16 +75,22 @@ def crop_around(
         round((top + win_h) * full_h),
     )
     crop = image.crop(box)
+    cw, ch = crop.size
+    # The crop is shown larger than the page itself, so it is resampled once here rather than
+    # stretched by the browser.
+    scale = max(HERO_SCALE, HERO_MIN_WIDTH / max(1, crop.width))
+    crop = crop.resize(
+        (round(crop.width * scale), round(crop.height * scale)), Image.Resampling.LANCZOS
+    )
     dest.parent.mkdir(parents=True, exist_ok=True)
     crop.save(dest, format="WEBP", quality=WEBP_QUALITY, exif=b"")
-    cw, ch = crop.size
     rect = (
         (x0 * full_w - box[0]) / cw,
         (y0 * full_h - box[1]) / ch,
         (x1 - x0) * full_w / cw,
         (y1 - y0) * full_h / ch,
     )
-    return cw, ch, rect
+    return crop.width, crop.height, rect
 
 
 def pad_box(bbox: BBox, width_px: int, height_px: int) -> BBox:

@@ -186,6 +186,7 @@ class _Labels:
     global_texts: list[str]
     covering: list[str]
     placed: bool
+    cells: tuple[tuple[int, int], ...] = ()
 
 
 def _hits(
@@ -230,6 +231,7 @@ def _header_labels(
     col = layout.cells[row_i][cell_i][2]
     global_texts: list[str] = []
     covering: list[str] = []
+    cells: list[tuple[int, int]] = []
     placed = True
     for h in hdr:
         row = table[h]
@@ -246,7 +248,8 @@ def _header_labels(
             found = []
         hits = found
         covering.extend(row[i] for i in hits)
-    return _Labels(global_texts, covering, placed)
+        cells.extend((h, i) for i in hits)
+    return _Labels(global_texts, covering, placed, tuple(cells))
 
 
 def _column_span(labels: _Labels) -> Span:
@@ -258,6 +261,21 @@ def _column_span(labels: _Labels) -> Span:
         dates = merge_compatible(list(own.dates))
     months = joined.months if len(joined.months) <= 1 else own.months
     return Span(dates=tuple(dates), months=months)
+
+
+def _dated_cells(table: list[list[str]], labels: _Labels) -> frozenset[tuple[int, int]]:
+    """Header cells of a column that name a date."""
+    return frozenset((h, i) for h, i in labels.cells if parse_dates(table[h][i]))
+
+
+def _column_period(
+    table: list[list[str]], labels: _Labels, dated: frozenset[tuple[int, int]]
+) -> tuple[tuple[tuple[int, int, int], ...], frozenset[int]]:
+    """The dates named by the dated header cells of a column and the period lengths named by
+    any of its header cells (the length often sits in a row of its own above the dates)."""
+    dates = " ".join(table[h][i] for h, i in sorted(dated))
+    lengths = parse_months(" ".join(labels.covering))
+    return tuple(sorted(d.key() for d in parse_dates(dates))), lengths
 
 
 def _segment_label_count(table: list[list[str]], hdr: list[int]) -> int:
@@ -531,26 +549,38 @@ def _judge_cell(
         text = " ".join(" ".join(table[r]) for r in range(a, b) if not is_section_row(table[r]))
         table_dates.extend(merge_compatible(parse_dates(text)))
         table_months |= parse_months(text)
+    own_dated = _dated_cells(table, labels)
     for vc in value_cells:
-        other = _column_span(
-            _header_labels(table, layout, hdr, row_i, vc, value_cells.index(vc), n_values)
+        other_labels = _header_labels(
+            table, layout, hdr, row_i, vc, value_cells.index(vc), n_values
         )
+        other = _column_span(other_labels)
         table_dates.extend(other.dates)
         table_months |= other.months
+        if vc != cell_i and own_dated:
+            other_dated = _dated_cells(table, other_labels)
+            if (
+                other_dated
+                and other_dated != own_dated
+                and _column_period(table, other_labels, other_dated)
+                == _column_period(table, labels, own_dated)
+            ):
+                return Judgement("two columns carry the same period, so the cited one is ambiguous")
 
     # The caption only dates a table whose columns carry no dates of their own: a column with
     # no period beside columns that have one is not given the caption's.
-    caption = Span()
+    caption = _caption_span(page, layout)
     if cited_date is None and not col_span.dates and own_section is None and not table_dates:
-        caption = _caption_span(page, layout)
         if len(caption.dates) == 1:
             cited_date = caption.dates[0]
         elif len(caption.dates) == n_values:
             cited_date = caption.dates[ordinal]
         if caption.dates:
             table_dates.extend(caption.dates)
-        table_months |= caption.months
-        months |= caption.months if cited_date is not None else frozenset()
+    # How long the period is comes from the caption whenever the column does not say.
+    table_months |= caption.months
+    if not months:
+        months |= caption.months
 
     if cited_date is None:
         if col_span.dates or table_dates:

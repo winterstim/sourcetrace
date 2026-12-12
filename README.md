@@ -127,7 +127,7 @@ Settings are read from environment variables; copy `.env.example` to `.env` for 
 - Secrets: `DATABASE_URL`, `SEC_USER_AGENT`, `COMPANIES_HOUSE_API_KEY`, `GEMINI_API_KEY`, `MUSE_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHEET_ID`
 - Variables: `EXTRACT_PROVIDER`, `EXTRACT_MODEL`, `MUSE_MODEL`, `SITE_BASE_URL` (all optional; the defaults are the Gemini free tier and the repository's Pages address)
 
-The Google Sheet is written only after the site and workbook pass every gate, and a Sheets failure is a warning that never blocks the deploy. `ci.yml` runs lint, format, type checks, a secret scan, migrations and the full test suite on every push.
+The Google Sheet is written only after the site and workbook pass every gate, and a Sheets failure is a warning that never blocks the deploy. `ci.yml` runs lint, format, type checks, a secret scan, migrations and the full test suite on every push to main and on every pull request to main.
 
 ## Providers
 

@@ -241,11 +241,17 @@ class Seeder:
             (uuid4(), extraction_id, doc_id, page, list(bbox)),
         )
 
-    def review(self, doc_id: str, field_path: str, reason: str = "TOKEN_MISMATCH") -> None:
+    def review(
+        self,
+        doc_id: str,
+        field_path: str,
+        reason: str = "TOKEN_MISMATCH",
+        detail: str = "secret detail",
+    ) -> None:
         self._exec(
             "INSERT INTO extract.review_queue (review_id, doc_run_id, doc_id, schema_version, "
             "field_path, proposed_value, reason_code, reason_detail) "
-            "VALUES (%s, %s, %s, 'v1', %s, %s::jsonb, %s, 'secret detail')",
+            "VALUES (%s, %s, %s, 'v1', %s, %s::jsonb, %s, %s)",
             (
                 uuid4(),
                 self.doc_runs[doc_id],
@@ -253,6 +259,7 @@ class Seeder:
                 field_path,
                 json.dumps("raw-proposed"),
                 reason,
+                detail,
             ),
         )
 

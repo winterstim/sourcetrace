@@ -207,3 +207,12 @@ def test_metadata_proof_link_lands_on_its_row(
     build_report(report_settings, target="html")
     html = (_site(report_settings) / "docs" / f"{doc}.html").read_text()
     assert 'id="f-cik"' in html
+
+
+def test_rejections_of_the_wrong_column_have_their_own_plain_labels() -> None:
+    from report.labels import reason_label
+
+    assert reason_label("PERIOD_MISMATCH") == "Cited column is not the reporting period"
+    assert reason_label("SEGMENT_MISMATCH") == "Cited column is a segment, not the total"
+    assert reason_label("LABEL_MISMATCH") == "Cited row does not name the field"
+    assert reason_label("VALUE_MISMATCH") == "The value did not match the cited words"

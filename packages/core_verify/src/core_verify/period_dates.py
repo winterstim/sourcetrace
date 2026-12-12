@@ -49,6 +49,9 @@ _DURATION_RES: tuple[tuple[re.Pattern[str], int], ...] = tuple(
         (r"\b(?:52|53|fifty[-\s]two|fifty[-\s]three)\s+weeks?\b", 12),
         (r"\b(?:fiscal\s+)?years?\s+ended\b|\bfor\s+the\s+(?:fiscal\s+)?years?\b", 12),
         (r"\bquarters?\s+ended\b|\bquarterly\s+period\b", 3),
+        (r"\bfy\s*'?\d{2,4}\b|\bfiscal\s+(?:year\s+)?(?:19|20)\d{2}\b", 12),
+        (r"\byear\s+(?:19|20)\d{2}\b|\bfull[- ]year\b|\b(?:ttm|ltm)\b", 12),
+        (r"\b(?:1h|h1|2h|h2|first\s+half|second\s+half)\b", 6),
     )
 )
 _FORM_RE = re.compile(r"\bform\s+10-?\s*([qk])\b", re.IGNORECASE)
