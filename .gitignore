@@ -15,3 +15,8 @@ dist/
 *.key
 .DS_Store
 build/
+.idea/
+.vscode/
+*.egg-info/
+.coverage
+htmlcov/

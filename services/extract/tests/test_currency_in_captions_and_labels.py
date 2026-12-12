@@ -1,9 +1,9 @@
-"""Round 11: currency in captions and labels, prose tails, fiscal quarters, caption sentences."""
+"""Currency in captions and labels, prose tails, fiscal quarters, caption sentences."""
 
 from pathlib import Path
 
 import pytest
-from test_r7_guard_fixtures import _FILLER, _same, verified
+from test_guard_fixtures import _FILLER, _same, verified
 
 from core_verify import GUARD_VERSION
 from core_verify.currency import currencies_named
@@ -15,7 +15,7 @@ _DATES = ("December 31, 2025", "December 31, 2024")
 _ROWS = [("Total revenue", "1,000", "900")]
 
 
-def test_guard_version_is_r11() -> None:
+def test_guard_version_is_current() -> None:
     assert GUARD_VERSION == "2026.12.12-12"
 
 
