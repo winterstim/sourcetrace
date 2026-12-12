@@ -427,10 +427,16 @@ def test_second_full_run_is_idempotent_for_pipeline_tables(
         assert second.ledger_counts[table] == first.ledger_counts[table] + 1
     assert _json_out(second, "registry")["entities_skipped_unchanged"] == len(_watchlist_entities())
     assert _json_out(second, "registry")["facts_upserted"] == 0
+    # Documents completed on the first pass are skipped before any LLM call; the partial one is
+    # retried, so only it can contribute new verified fields.
+    first_extract = _json_out(first, "extract")
+    second_extract = _json_out(second, "extract")
+    assert second_extract["docs_skipped"] == first_extract["docs_succeeded"]
     assert (
-        _json_out(second, "extract")["verified_fields"]
-        == _json_out(first, "extract")["verified_fields"]
+        second_extract["docs_attempted"]
+        == first_extract["docs_attempted"] - first_extract["docs_succeeded"]
     )
+    assert second_extract["verified_fields"] <= first_extract["verified_fields"]
 
 
 def test_second_run_dist_matches_except_for_regenerated_citation_state(

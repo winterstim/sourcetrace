@@ -49,9 +49,8 @@ def atomic_write_bytes(target: Path, data: bytes) -> None:
         with os.fdopen(tmp_fd, "wb") as fh:
             fh.write(data)
         os.replace(tmp_path, target)
-    except BaseException:
+    finally:
         tmp_path.unlink(missing_ok=True)
-        raise
 
 
 def clamp_bbox(x0: float, y0: float, x1: float, y1: float) -> BBoxNorm | None:

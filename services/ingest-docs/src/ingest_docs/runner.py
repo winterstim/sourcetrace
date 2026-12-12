@@ -157,6 +157,10 @@ def _build_dry_run_result(
                 page_count=page_count,
                 locale_hint=item.locale_hint,
                 source_uri=item.source_uri,
+                cik=item.cik,
+                accession_number=item.accession_number,
+                form_type=item.form_type,
+                filing_date=item.filing_date,
             )
         )
         docs_valid += 1
@@ -296,6 +300,10 @@ def _execute_tracked_run(
                     page_count=stored.page_count,
                     locale_hint=stored.locale_hint,
                     source_uri=stored.source_uri,
+                    cik=stored.cik,
+                    accession_number=stored.accession_number,
+                    form_type=stored.form_type,
+                    filing_date=stored.filing_date,
                 )
             )
 

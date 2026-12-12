@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
@@ -26,6 +26,7 @@ _REASON_PRIORITY: dict[ReasonCode, int] = {
     ReasonCode.NO_CITATION: 3,
     ReasonCode.DATE_AMBIGUOUS: 3,
     ReasonCode.OCR_LOW_CONFIDENCE: 3,
+    ReasonCode.CITATION_STALE: 4,
     ReasonCode.LLM_REFUSED: 4,
 }
 
@@ -68,6 +69,21 @@ class ExtractionOutput(BaseModel):
     fields: list[ExtractedFieldOutput]
 
 
+class DocumentMetadata(BaseModel):
+    """Trusted filing record stored at ingest (SEC EDGAR), never read from document text."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    cik: str | None = None
+    accession_number: str | None = None
+    form_type: str | None = None
+    filing_date: date | None = None
+    period_of_report: date | None = None
+
+    def is_empty(self) -> bool:
+        return not any((self.cik, self.accession_number, self.form_type, self.filing_date))
+
+
 class ManifestEntry(BaseModel):
     """Domain-free manifest document entry accepted by extract."""
 
@@ -79,11 +95,26 @@ class ManifestEntry(BaseModel):
     file_path: str = Field(min_length=1)
     locale_hint: str | None = "en_US"
     ground_truth_path: str | None = None
+    cik: str | None = None
+    accession_number: str | None = None
+    form_type: str | None = None
+    filing_date: date | None = None
+    period_of_report: date | None = None
 
     @field_validator("doc_id")
     @classmethod
     def _check_doc_id(cls, value: str) -> str:
         return validate_doc_id(value)
+
+    def metadata(self) -> DocumentMetadata | None:
+        found = DocumentMetadata(
+            cik=self.cik,
+            accession_number=self.accession_number,
+            form_type=self.form_type,
+            filing_date=self.filing_date,
+            period_of_report=self.period_of_report,
+        )
+        return None if found.is_empty() else found
 
 
 class DocumentManifest(BaseModel):
@@ -104,6 +135,7 @@ class DocumentInput(BaseModel):
     file_path: Path
     locale_hint: str | None = "en_US"
     ground_truth_path: Path | None = None
+    metadata: DocumentMetadata | None = None
 
     @field_validator("doc_id")
     @classmethod
@@ -164,6 +196,7 @@ class DocumentExtractionOutcome:
     started_at: datetime
     finished_at: datetime
     error_detail: str | None = None
+    provider_unavailable: bool = False
 
 
 @dataclass(slots=True)
@@ -191,6 +224,25 @@ class ExtractRunSummary:
     refusal_rate: float
     ocr_page_rate: float
     document_outcomes: list[DocumentExtractionOutcome] = field(default_factory=list)
+    docs_skipped: int = 0
+    docs_rendered: int = 0
+
+
+@dataclass(slots=True)
+class RevalidationSummary:
+    """Result of re-running the deterministic verifier over stored verified values."""
+
+    docs_checked: int = 0
+    docs_failed: int = 0
+    docs_skipped: int = 0
+    values_total: int = 0
+    values_skipped: int = 0
+    values_checked: int = 0
+    values_kept: int = 0
+    values_demoted: int = 0
+    values_stale: int = 0
+    demoted_by_reason: dict[str, int] = field(default_factory=dict)
+    dry_run: bool = False
 
 
 @dataclass(slots=True)

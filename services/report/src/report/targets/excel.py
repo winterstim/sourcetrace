@@ -1,7 +1,6 @@
-import hashlib
-
 from report.build_files import swap_file
 from report.excel import write_workbook
+from report.fingerprint import fingerprint_files
 from report.gates import GateFailure, check_site_base_url, scan_workbook
 from report.targets.base import BuildContext, Target, never_skipped
 
@@ -24,8 +23,7 @@ def _publish(ctx: BuildContext) -> None:
 
 
 def _fingerprint(ctx: BuildContext) -> list[tuple[str, str]]:
-    path = ctx.settings.dist_dir / WORKBOOK_NAME
-    return [(WORKBOOK_NAME, hashlib.sha256(path.read_bytes()).hexdigest())]
+    return fingerprint_files(ctx.settings.dist_dir, [ctx.settings.dist_dir / WORKBOOK_NAME])
 
 
 TARGET = Target("excel", _stage, _gate, _publish, _fingerprint, never_skipped)

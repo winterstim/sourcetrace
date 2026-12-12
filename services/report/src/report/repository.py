@@ -13,10 +13,16 @@ from report.models import (
 )
 
 _FACTS_SQL = """
-    SELECT extraction_id, doc_id, doc_type, field_path, value_raw, value_normalized, currency,
-           citation_id, page_num, bbox_norm, match_method, match_score, image_path, verified_at
-    FROM report.v_verified_facts
-    ORDER BY doc_id, field_path, page_num NULLS LAST, extraction_id, citation_id NULLS LAST
+    SELECT f.extraction_id, f.doc_id, f.doc_type, f.field_path, f.value_raw, f.value_normalized,
+           f.currency, f.citation_id, f.page_num, f.bbox_norm, f.match_method, f.match_score,
+           f.image_path, f.verified_at, ve.provenance, ve.provenance_detail,
+           d.mime_type, d.form_type, c.bbox_precision, ve.guard_version
+    FROM report.v_verified_facts AS f
+    JOIN extract.verified_extractions AS ve ON ve.extraction_id = f.extraction_id
+    JOIN ingest_docs.documents AS d ON d.doc_id = f.doc_id
+    LEFT JOIN extract.citations AS c ON c.citation_id = f.citation_id
+    ORDER BY f.doc_id, f.field_path, f.page_num NULLS LAST, f.extraction_id,
+             f.citation_id NULLS LAST
 """
 
 _REVIEW_SQL = """
@@ -30,7 +36,7 @@ _BENCH_SQL = """
            docs_total, avg_accuracy, avg_verified_citation_rate, refusal_rate,
            total_cost_usd, avg_latency_ms
     FROM report.v_bench_comparison
-    WHERE status <> 'running'
+    WHERE status IN ('completed', 'partial')
     ORDER BY runner_name, model_id, client_version, started_at, run_id
 """
 
@@ -71,6 +77,12 @@ def _fact_from_row(row: tuple[Any, ...]) -> Fact:
         match_score=None if row[11] is None else round(float(row[11]), 4),
         image_path=None if row[12] is None else str(row[12]),
         verified_at=row[13],
+        provenance=str(row[14]),
+        provenance_detail=None if row[15] is None else str(row[15]),
+        mime_type=None if row[16] is None else str(row[16]),
+        form_type=None if row[17] is None or not str(row[17]).strip() else str(row[17]).strip(),
+        citation_precision=None if row[18] is None else str(row[18]),
+        guard_version=None if row[19] is None else str(row[19]),
     )
 
 

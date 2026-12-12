@@ -60,3 +60,27 @@ def test_small_pages_are_not_upscaled(tmp_path: Path) -> None:
 
 def test_asset_name_contract() -> None:
     assert page_asset_name("ab" * 32, 3) == f"{'ab' * 32}_p3.webp"
+
+
+def test_hero_crop_is_rendered_large_enough_to_stay_sharp(tmp_path: Path) -> None:
+    from report.images import HERO_MIN_WIDTH, crop_around
+
+    source = tmp_path / "page.png"
+    make_png(source, (816, 1056))
+    crop_w, crop_h, rect = crop_around(source, tmp_path / "hero.webp", (0.40, 0.40, 0.55, 0.43))
+    assert crop_w >= HERO_MIN_WIDTH == 816
+    with Image.open(tmp_path / "hero.webp") as image:
+        assert image.size == (crop_w, crop_h)
+    x, y, w, h = rect
+    assert 0 <= x < x + w <= 1 and 0 <= y < y + h <= 1
+    # the box still marks the same words: 15% of the page width out of a 34% window
+    assert abs(w - 0.15 / 0.34) < 0.01
+
+
+def test_hero_crop_of_a_large_page_is_at_least_twice_its_native_size(tmp_path: Path) -> None:
+    from report.images import crop_around
+
+    source = tmp_path / "big.png"
+    make_png(source, (1700, 2200))
+    crop_w, _h, _rect = crop_around(source, tmp_path / "hero.webp", (0.40, 0.40, 0.55, 0.43))
+    assert crop_w >= 2 * round(0.34 * 1700) - 2

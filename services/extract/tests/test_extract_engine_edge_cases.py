@@ -639,7 +639,7 @@ def test_cross_run_reextraction_resolves_review_queue_without_duplicates(
     assert res2.review_fields == 0
 
     # Third identical run stays idempotent with zero duplicate rows
-    res3 = run_extract(manifest_path=manifest_path, settings=clean_extract_env)
+    res3 = run_extract(manifest_path=manifest_path, settings=clean_extract_env, force=True)
     assert res3.status == "completed"
     assert res3.verified_fields == 5
 

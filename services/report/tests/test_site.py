@@ -58,6 +58,10 @@ def test_document_page_has_highlight_rects_and_value_links(built: tuple[Path, st
     assert 'x="0.620000" y="0.810000" width="0.160000" height="0.030000"' in html
     assert 'href="#f-invoice.total"' in html
     assert f"../assets/pages/{doc}_p1.webp" in html
+    # every page image can be opened at full size in a new tab
+    for page in (1, 2):
+        link = f'<a class="zoom" href="../assets/pages/{doc}_p{page}.webp" target="_blank"'
+        assert link in html
 
 
 def test_index_has_every_section_and_no_upload(built: tuple[Path, str]) -> None:
@@ -65,7 +69,7 @@ def test_index_has_every_section_and_no_upload(built: tuple[Path, str]) -> None:
     html = (site / "index.html").read_text()
     for section in ("first-screen", "documents", "benchmark", "review-queue", "connect"):
         assert f'id="{section}"' in html
-    assert "verified values" in html
+    assert "values verified under the current rules" in html
     assert 'class="hit"' in html
     assert "curl -X POST" in html and "document.verified" in html
     assert 'type="file"' not in html and "<form" not in html
@@ -92,7 +96,7 @@ def test_html_escapes_values(report_settings: ReportSettings, seed: Seeder) -> N
 
 def test_proof_link_script_matches_anchor_scheme() -> None:
     script = (TEMPLATES_DIR / "proof-link.js").read_text()
-    assert ".html#f-" in script and "docs/" in script
+    assert ".html#" in script and "f-" in script and "docs/" in script
 
 
 def test_duplicate_field_paths_get_unique_anchors() -> None:
@@ -117,3 +121,26 @@ def test_duplicate_field_paths_get_unique_anchors() -> None:
         )
 
     assert anchor_ids([fact("a b"), fact("a b"), fact("c")]) == ["f-a_b", "f-a_b~2", "f-c"]
+
+
+def test_metadata_value_is_labelled_honestly_and_not_counted_as_highlighted(
+    report_settings: ReportSettings, seed: Seeder
+) -> None:
+    doc = seed.document("sec")
+    seed.value(doc, "total_revenue", "482.5")
+    seed.metadata_value(doc, "cik", "0000900001")
+    build_report(report_settings, target="html")
+    site = report_settings.dist_dir / "site"
+    values = {v["field_path"]: v for v in _json(site / "data" / "values.json")}
+    assert values["cik"]["provenance"] == "metadata" and values["cik"]["page_num"] is None
+    assert values["total_revenue"]["provenance"] == "document"
+    metrics = json.loads((site / "data" / "metrics.json").read_text())
+    assert metrics["verified_values"] == 2 and metrics["citations"] == 1
+    assert metrics["metadata_values"] == 1 and metrics["bbox_coverage"] == 1.0
+    assert len(_json(site / "data" / "citations.json")) == 1
+    page = (site / "docs" / f"{doc}.html").read_text()
+    assert "from SEC EDGAR metadata" in page
+    assert 'title="SEC EDGAR metadata (accession 0000900001-26-000010, form 10-K)"' in page
+    assert 'href="#f-cik"' not in page
+    index = (site / "index.html").read_text()
+    assert "values taken from SEC EDGAR metadata" in index

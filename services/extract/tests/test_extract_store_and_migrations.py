@@ -255,7 +255,8 @@ def test_persist_idempotent_rerun_and_state_transitions(
     assert counts2["citations"] == 2
     assert counts2["review_queue"] == 2
 
-    # Run 3 (transition): tax_amount becomes verified, total_amount fails -> moved across tables
+    # Run 3 (transition): tax_amount becomes verified; total_amount fails this time, but its
+    # earlier verified value is never deleted by a run that does not verify a different one.
     verified_tax = VerifiedField(
         field_path="tax_amount",
         value_raw="8.00",
@@ -290,9 +291,9 @@ def test_persist_idempotent_rerun_and_state_transitions(
     )
     persist_document_extraction(clean_extract_env, run_id=run3_id, outcome=outcome3)
     counts3 = _table_counts(clean_extract_env)
-    assert counts3["verified_extractions"] == 2
-    assert counts3["citations"] == 2
-    assert counts3["review_queue"] == 1
+    assert counts3["verified_extractions"] == 3
+    assert counts3["citations"] == 3
+    assert counts3["review_queue"] == 0
 
     with get_connection("extract", settings=clean_extract_env) as conn:
         verified_paths = [
@@ -307,14 +308,13 @@ def test_persist_idempotent_rerun_and_state_transitions(
                 "SELECT field_path FROM extract.review_queue ORDER BY field_path"
             ).fetchall()
         ]
-    assert verified_paths == ["tax_amount", "vendor_name"]
-    assert review_paths == ["total_amount"]
+    assert verified_paths == ["tax_amount", "total_amount", "vendor_name"]
+    assert review_paths == []
 
     status = query_status_report(clean_extract_env)
     assert status.total_runs == 3
-    assert status.verified_extractions == 2
-    assert status.pending_review_items == 1
-    assert status.review_by_reason == {"VALUE_MISMATCH": 1}
+    assert status.verified_extractions == 3
+    assert status.pending_review_items == 0
 
 
 def test_fetch_documents_by_ids_and_path_traversal_guard(
@@ -734,11 +734,16 @@ def test_run_extract_continues_after_database_error_on_one_document(
         return _sample_outcome(doc.doc_id, verified=[_verified_vendor()], rejected=[])
 
     def fake_persist(
-        settings: ExtractSettings, *, run_id: object, outcome: DocumentExtractionOutcome
-    ) -> None:
+        settings: ExtractSettings,
+        *,
+        run_id: object,
+        outcome: DocumentExtractionOutcome,
+        **_: object,
+    ) -> DocumentExtractionOutcome:
         if outcome.doc_id == docs[0].doc_id:
             raise psycopg.OperationalError("connection lost")
         persisted.append(outcome.doc_id)
+        return outcome
 
     monkeypatch.setattr("extract.runner.extract_document", fake_extract)
     monkeypatch.setattr("extract.runner.persist_document_extraction", fake_persist)
@@ -821,7 +826,7 @@ def test_run_extract_manifest_with_out_of_root_path_fails_only_that_document(
         return _sample_outcome(doc.doc_id, verified=[], rejected=[])
 
     monkeypatch.setattr("extract.runner.extract_document", fake_extract)
-    monkeypatch.setattr("extract.runner.persist_document_extraction", lambda *a, **k: None)
+    monkeypatch.setattr("extract.runner.persist_document_extraction", lambda *a, **k: k["outcome"])
 
     summary = run_extract(manifest_path=manifest, settings=clean_extract_env)
     assert summary.docs_attempted == 2

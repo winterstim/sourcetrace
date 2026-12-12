@@ -1,20 +1,39 @@
 import io
+import re
+import warnings
 from pathlib import Path
 from typing import Literal
 
 import pdfplumber
 import pymupdf
 import pytesseract
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, Tag, XMLParsedAsHTMLWarning
 from pdfminer.psexceptions import PSException
 from PIL import Image, ImageDraw
 
+from core_verify.html_layout import (
+    MARGIN_X_PX,
+    PAGE_H_PX,
+    PAGE_W_PX,
+    HtmlPageLayout,
+    layout_font,
+    layout_html_lines,
+)
+from core_verify.html_split import (
+    CARRIED_SCALE_PREFIX,
+    DEFAULT_HTML_PAGE_MAX_CHARS,
+    WordLayout,
+    lines_of_element,
+    split_html_pages,
+    tables_with_layouts,
+)
 from core_verify.models import (
     DocumentParseError,
     PageToken,
     ParsedDocument,
     ParsedPage,
     RotationDeg,
+    TableLayout,
     validate_doc_id,
 )
 from core_verify.tokens import (
@@ -31,7 +50,6 @@ _MIN_NATIVE_CHARS = 30
 _PDF_MAGIC = b"%PDF-"
 _HTML_SNIFF_PREFIXES = (b"<!doctype html", b"<html", b"<head", b"<body")
 _TESSERACT_TIMEOUT_S = 30
-_HTML_MARGIN = 0.02
 _LETTER_WIDTH_PT = 612.0
 _LETTER_HEIGHT_PT = 792.0
 
@@ -431,6 +449,7 @@ def _parse_pdf(
                     tables=tables_by_page[idx],
                     tokens_sha256=compute_tokens_sha256(tokens),
                     image_path=image_path,
+                    bbox_precision="token",
                 )
             )
         return parsed_pages
@@ -438,128 +457,310 @@ def _parse_pdf(
         pdf_doc.close()
 
 
-def _extract_html_tables(soup: BeautifulSoup) -> list[list[list[str]]]:
-    tables: list[list[list[str]]] = []
-    for table_el in soup.find_all("table"):
-        if not isinstance(table_el, Tag):
-            continue
-        table_rows: list[list[str]] = []
-        for tr in table_el.find_all("tr"):
-            if not isinstance(tr, Tag) or tr.find_parent("table") is not table_el:
-                continue
-            cells = [
-                cell
-                for cell in tr.find_all(["th", "td"])
-                if isinstance(cell, Tag) and cell.find_parent("table") is table_el
-            ]
-            row = [" ".join(cell.get_text(" ", strip=True).split()) for cell in cells]
-            if any(row):
-                table_rows.append(row)
-        if table_rows:
-            tables.append(table_rows)
-    return tables
-
-
 def _extract_html_tokens_and_lines(
     soup: BeautifulSoup,
     page_num: int,
-) -> tuple[list[PageToken], list[tuple[list[str], float]], str]:
-    raw_text = soup.get_text("\n")
-    lines: list[list[str]] = []
-    for raw_line in raw_text.splitlines():
-        words = raw_line.split()
-        if words:
-            lines.append(words)
+) -> tuple[list[PageToken], HtmlPageLayout, str, list[int]]:
+    return _html_lines_to_tokens(lines_of_element(soup), page_num)
 
+
+def _html_lines_to_tokens(
+    lines: list[list[str]],
+    page_num: int,
+) -> tuple[list[PageToken], HtmlPageLayout, str, list[int]]:
+    """Turn lines of words into tokens; also return, per word, the token count before it."""
+    layout = layout_html_lines(lines)
     tokens: list[PageToken] = []
-    positioned_lines: list[tuple[list[str], float]] = []
-    usable = 1.0 - 2.0 * _HTML_MARGIN
-    n_lines = max(1, len(lines))
-    row_slot = usable / float(n_lines)
-    row_pad = row_slot * 0.1
+    word_to_token: list[int] = []
+    for placed in layout.words:
+        word_to_token.append(len(tokens))
+        bbox = clamp_bbox(
+            placed.x0 / PAGE_W_PX,
+            placed.y0 / PAGE_H_PX,
+            placed.x1 / PAGE_W_PX,
+            placed.y1 / PAGE_H_PX,
+        )
+        if bbox is None:
+            continue
+        token_id = make_token_id(page_num, len(tokens))
+        tokens.append(PageToken(token_id=token_id, text=placed.text, bbox_norm=bbox))
 
-    for line_idx, words in enumerate(lines):
-        y0 = _HTML_MARGIN + line_idx * row_slot + row_pad * 0.5
-        y1 = _HTML_MARGIN + (line_idx + 1) * row_slot - row_pad * 0.5
-        if y1 - y0 < 1e-5:
-            y1 = min(1.0, y0 + 1e-5)
-            if y1 - y0 < 1e-5:
-                y0 = max(0.0, y1 - 1e-5)
-
-        positioned_lines.append((words, y0))
-        total_weight = sum(len(w) + 1 for w in words)
-        cursor_x = _HTML_MARGIN
-        for word in words:
-            share = (len(word) + 1) / float(total_weight)
-            slot_w = usable * share
-            word_pad = slot_w * 0.08
-            x0 = cursor_x + word_pad * 0.5
-            x1 = cursor_x + slot_w - word_pad * 0.5
-            cursor_x += slot_w
-
-            bbox = clamp_bbox(x0, y0, x1, y1)
-            if bbox is None:
-                continue
-            token_id = make_token_id(page_num, len(tokens))
-            tokens.append(PageToken(token_id=token_id, text=word, bbox_norm=bbox))
-
+    word_to_token.append(len(tokens))
     page_text = "\n".join(" ".join(line) for line in lines)
-    return tokens, positioned_lines, page_text
+    return tokens, layout, page_text, word_to_token
+
+
+_CARRIED_BANNER_TEXT = "Units carried from the table above by SourceTrace"
+
+
+def _carried_word_ranges(lines: list[list[str]]) -> list[tuple[int, int]]:
+    """Word index ranges (start, end) of the carried scale notes among ``lines``."""
+    prefix = CARRIED_SCALE_PREFIX.split()
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    for line in lines:
+        if line[: len(prefix)] == prefix:
+            ranges.append((offset, offset + len(line)))
+        offset += len(line)
+    return ranges
 
 
 def _render_html_png(
-    positioned_lines: list[tuple[list[str], float]],
+    layout: HtmlPageLayout,
     render_png_dir: Path,
     doc_id: str,
     page_num: int,
+    carried: list[tuple[int, int]] | None = None,
 ) -> str:
-    img_w = round(_LETTER_WIDTH_PT * 150.0 / 72.0)
-    img_h = round(_LETTER_HEIGHT_PT * 150.0 / 72.0)
-    canvas = Image.new("RGB", (img_w, img_h), "white")
+    """Draw the page. A carried scale note is drawn as a distinct banner, not as page text.
+
+    Its words keep their tokens and boxes (scale verification reads them); only the pixels
+    differ, so the page never shows note text that is not part of the document.
+    """
+    canvas = Image.new("RGB", (PAGE_W_PX, PAGE_H_PX), "white")
     draw = ImageDraw.Draw(canvas)
-    x_px = int(_HTML_MARGIN * img_w)
-    for words, line_y0 in positioned_lines:
-        y_px = int(line_y0 * img_h)
-        if y_px >= img_h - 14:
+    font = layout_font(layout.font_px)
+    hidden: set[int] = set()
+    for start, end in carried or []:
+        words = layout.words[start:end]
+        if not words:
             continue
-        draw.text((x_px, y_px), " ".join(words)[:140], fill="black")
+        hidden.update(range(start, end))
+        top = min(w.y0 for w in words)
+        bottom = max(w.y1 for w in words)
+        draw.rectangle(
+            (MARGIN_X_PX, top, PAGE_W_PX - MARGIN_X_PX, bottom),
+            fill=(232, 240, 252),
+            outline=(150, 170, 200),
+        )
+        draw.text((MARGIN_X_PX + 6, top), _CARRIED_BANNER_TEXT, fill=(60, 80, 120), font=font)
+    for index, placed in enumerate(layout.words):
+        if index in hidden:
+            continue
+        draw.text((placed.x0, placed.y0), placed.text, fill="black", font=font, anchor="la")
     return _save_png_atomic(canvas, render_png_dir, doc_id, page_num)
+
+
+def _build_html_page(
+    page_num: int,
+    tokens: list[PageToken],
+    page_text: str,
+    tables: list[list[list[str]]],
+    image_path: str | None,
+    table_layouts: list[TableLayout] | None = None,
+) -> ParsedPage:
+    return ParsedPage(
+        page_num=page_num,
+        width_pt=_LETTER_WIDTH_PT,
+        height_pt=_LETTER_HEIGHT_PT,
+        rotation_applied=0,
+        ocr_used=False,
+        ocr_confidence=None,
+        text=page_text,
+        tokens=tokens,
+        tables=tables,
+        tokens_sha256=compute_tokens_sha256(tokens),
+        image_path=image_path,
+        table_layouts=table_layouts,
+        bbox_precision="token",
+    )
+
+
+def _token_layouts(
+    layouts: list[WordLayout | None], word_to_token: list[int]
+) -> list[TableLayout] | None:
+    """Convert word-offset layouts to token-index layouts; None unless every table has one."""
+    last = len(word_to_token) - 1
+    out: list[TableLayout] = []
+
+    def at(word: int) -> int:
+        return word_to_token[min(max(word, 0), last)]
+
+    for layout in layouts:
+        if layout is None:
+            return None
+        out.append(
+            TableLayout(
+                start=at(layout.start),
+                end=at(layout.end),
+                cells=[
+                    [(at(s), at(e), col, span) for s, e, col, span in row] for row in layout.cells
+                ],
+            )
+        )
+    return out
+
+
+_STYLE_RE = re.compile(r"\s*([a-z-]+)\s*:\s*([^;]*)", re.IGNORECASE)
+_WHITE_RE = re.compile(
+    r"^(?:#fff(?:fff)?|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))\b", re.IGNORECASE
+)
+_ZERO_SIZE_RE = re.compile(r"^0(?:\.0+)?(?:px|pt|em|rem|%|)$", re.IGNORECASE)
+_FAR_NEGATIVE_RE = re.compile(r"^-\s*(\d{3,})(?:\.\d+)?(?:px|pt|em|rem|ex|%|in|cm|mm|)$")
+_VISUALLY_HIDDEN_CLASS_RE = re.compile(r"hidden|sr-only|visually|offscreen", re.IGNORECASE)
+_TINY_FONT_RE = re.compile(r"^(\d*\.?\d+)(px|pt|em|rem)$")
+_CLIP_PATH_RE = re.compile(r"^(?:inset\(\s*(?:50|100)%|rect\(\s*0)")
+_CLIP_RECT_RE = re.compile(r"^rect\(\s*0\w*[,\s]+0\w*[,\s]+0\w*[,\s]+0")
+_SCALE_ZERO_RE = re.compile(
+    r"\bscale[xy]?\(\s*0(?:\.0+)?\s*(?:,\s*0(?:\.0+)?\s*)?\)", re.IGNORECASE
+)
+_HIDDEN_CLASSES = frozenset(
+    {"d-none", "hidden", "sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text"}
+)
+_HIDDEN_TAGS = frozenset({"ix:header", "ix:hidden"})
+
+
+def _tiny_font(value: str) -> bool:
+    found = _TINY_FONT_RE.match(value)
+    if found is None:
+        return False
+    size, unit = float(found.group(1)), found.group(2)
+    return size <= (1.0 if unit in ("px", "pt") else 0.1)
+
+
+def _clipped_away(style: dict[str, str]) -> bool:
+    return bool(_CLIP_PATH_RE.match(style.get("clip-path", ""))) or bool(
+        _CLIP_RECT_RE.match(style.get("clip", ""))
+    )
+
+
+def _collapsed(style: dict[str, str]) -> bool:
+    """A box with no height or no width that cuts off what overflows it."""
+    if not style.get("overflow", "").startswith("hidden"):
+        return False
+    return any(_ZERO_SIZE_RE.match(style.get(k, "x")) for k in ("height", "width"))
+
+
+def _style_of(tag: Tag) -> dict[str, str]:
+    style = tag.attrs.get("style") if tag.attrs else None
+    if not isinstance(style, str):
+        return {}
+    return {k.casefold(): v.strip().casefold() for k, v in _STYLE_RE.findall(style)}
+
+
+def _has_dark_background(tag: Tag) -> bool:
+    """Whether the tag or an ancestor paints a background that is not white."""
+    node: Tag | None = tag
+    while node is not None and isinstance(node, Tag):
+        style = _style_of(node)
+        for key in ("background", "background-color"):
+            value = style.get(key, "")
+            if (
+                value
+                and not value.startswith(("none", "transparent"))
+                and not _WHITE_RE.match(value.split()[0] if value.split() else value)
+            ):
+                return True
+        bgcolor = node.attrs.get("bgcolor") if node.attrs else None
+        if isinstance(bgcolor, str) and bgcolor.strip() and not _WHITE_RE.match(bgcolor.strip()):
+            return True
+        node = node.parent if isinstance(node.parent, Tag) else None
+    return False
+
+
+def _is_hidden(tag: Tag) -> bool:
+    """Whether a reader of the page could not see the content of ``tag``."""
+    if tag.name in _HIDDEN_TAGS:
+        return True
+    if not tag.attrs:
+        return False
+    style = _style_of(tag)
+    display = style.get("display", "")
+    visibility = style.get("visibility", "")
+    hidden_by_style = (
+        display.startswith("none")
+        or visibility.startswith(("hidden", "collapse"))
+        or bool(_ZERO_SIZE_RE.match(style.get("font-size", "x")))
+        or _tiny_font(style.get("font-size", ""))
+        or style.get("opacity", "") == "0"
+        or style.get("color", "").startswith("transparent")
+        or style.get("mso-hide", "").startswith("all")
+        or bool(_SCALE_ZERO_RE.search(style.get("transform", "")))
+        or _clipped_away(style)
+        or _collapsed(style)
+        or (style.get("max-height", "") == "0" and style.get("overflow", "").startswith("hidden"))
+    )
+    if not hidden_by_style and style.get("position", "").startswith(("absolute", "fixed")):
+        hidden_by_style = any(
+            _FAR_NEGATIVE_RE.match(style.get(k, "")) for k in ("left", "top", "right", "bottom")
+        )
+    if not hidden_by_style and _FAR_NEGATIVE_RE.match(style.get("text-indent", "")):
+        hidden_by_style = True
+    if not hidden_by_style and _WHITE_RE.match(style.get("color", "")):
+        hidden_by_style = not _has_dark_background(tag)
+    if not hidden_by_style and tag.name == "font":
+        color = str(tag.attrs.get("color", "")).strip()
+        if _WHITE_RE.match(color):
+            hidden_by_style = not _has_dark_background(tag)
+    if not hidden_by_style and _HIDDEN_CLASSES & {
+        c.casefold() for c in (tag.attrs.get("class") or [])
+    }:
+        hidden_by_style = True
+    if hidden_by_style or "hidden" in tag.attrs:
+        return True
+    if str(tag.attrs.get("aria-hidden", "")).casefold() == "true":
+        classes = " ".join(tag.attrs.get("class") or [])
+        return bool(_VISUALLY_HIDDEN_CLASS_RE.search(classes)) or style.get("clip", "") != ""
+    return False
+
+
+def drop_hidden_content(soup: BeautifulSoup) -> None:
+    """Remove what a reader never sees (display:none, hidden attributes, off-screen or white
+    text, inline-XBRL header blocks) so that no figure is cited from it."""
+    hidden = [tag for tag in soup.find_all(True) if _is_hidden(tag)]
+    for tag in hidden:
+        if not tag.decomposed:
+            tag.decompose()
 
 
 def _parse_html(
     file_path: Path,
     doc_id: str,
     render_png_dir: Path | None,
+    html_page_max_chars: int,
 ) -> list[ParsedPage]:
     raw_html = file_path.read_text(encoding="utf-8", errors="replace")
-    soup = BeautifulSoup(raw_html, "lxml")
+    with warnings.catch_warnings():
+        # Inline XBRL documents start with an XML declaration but are XHTML; the HTML parser is
+        # the right one (it keeps tag names the layout code relies on), so only this warning
+        # is silenced and only around parsing.
+        warnings.simplefilter("ignore", XMLParsedAsHTMLWarning)
+        soup = BeautifulSoup(raw_html, "lxml")
 
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
+    drop_hidden_content(soup)
 
-    page_num = 1
-    tables = _extract_html_tables(soup)
-    tokens, positioned_lines, page_text = _extract_html_tokens_and_lines(soup, page_num)
+    sub_pages = split_html_pages(soup, html_page_max_chars)
+    if sub_pages is None:
+        page_num = 1
+        tables, word_layouts = tables_with_layouts(soup)
+        tokens, layout, page_text, word_to_token = _extract_html_tokens_and_lines(soup, page_num)
+        image_path: str | None = None
+        if render_png_dir is not None:
+            image_path = _render_html_png(layout, render_png_dir, doc_id, page_num)
+        layouts = _token_layouts(word_layouts, word_to_token)
+        return [_build_html_page(page_num, tokens, page_text, tables, image_path, layouts)]
 
-    image_path: str | None = None
-    if render_png_dir is not None:
-        image_path = _render_html_png(positioned_lines, render_png_dir, doc_id, page_num)
-
-    return [
-        ParsedPage(
-            page_num=page_num,
-            width_pt=_LETTER_WIDTH_PT,
-            height_pt=_LETTER_HEIGHT_PT,
-            rotation_applied=0,
-            ocr_used=False,
-            ocr_confidence=None,
-            text=page_text,
-            tokens=tokens,
-            tables=tables,
-            tokens_sha256=compute_tokens_sha256(tokens),
-            image_path=image_path,
+    pages: list[ParsedPage] = []
+    for page_num, sub in enumerate(sub_pages, start=1):
+        tokens, layout, page_text, word_to_token = _html_lines_to_tokens(sub.lines, page_num)
+        sub_image: str | None = None
+        if render_png_dir is not None:
+            sub_image = _render_html_png(
+                layout, render_png_dir, doc_id, page_num, _carried_word_ranges(sub.lines)
+            )
+        pages.append(
+            _build_html_page(
+                page_num,
+                tokens,
+                page_text,
+                sub.tables,
+                sub_image,
+                _token_layouts(sub.layouts, word_to_token),
+            )
         )
-    ]
+    return pages
 
 
 def parse_document(
@@ -567,15 +768,20 @@ def parse_document(
     doc_id: str,
     render_png_dir: Path | None = None,
     cache_dir: Path | None = None,
+    html_page_max_chars: int = DEFAULT_HTML_PAGE_MAX_CHARS,
 ) -> ParsedDocument:
-    """Parse a PDF or HTML document into upright pages with token IDs and normalized bboxes."""
+    """Parse a PDF or HTML document into upright pages with token IDs and normalized bboxes.
+
+    HTML longer than ``html_page_max_chars`` of text is split into logical sub-pages (see
+    ``core_verify.html_split``); shorter HTML stays a single page.
+    """
     validate_doc_id(doc_id)
     mime_type = _detect_mime_type(file_path)
 
     if mime_type == "application/pdf":
         pages = _parse_pdf(file_path, doc_id, render_png_dir)
     else:
-        pages = _parse_html(file_path, doc_id, render_png_dir)
+        pages = _parse_html(file_path, doc_id, render_png_dir, html_page_max_chars)
 
     parsed_doc = ParsedDocument(
         doc_id=doc_id,

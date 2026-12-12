@@ -239,10 +239,6 @@ def _parse_extracted_payload(raw_json: object) -> _ParsedExtractedPayload:
     )
 
 
-def _parse_extracted_fields(raw_json: object) -> list[VerifiedField]:
-    return _parse_extracted_payload(raw_json).verified_fields
-
-
 def _row_to_doc_score(
     row: tuple[Any, ...],
     *,

@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 from psycopg import sql
 from pydantic import SecretStr
 
+from core_verify import GUARD_VERSION
 from report.config import ReportSettings
 from sourcetrace_platform.db import close_pools, get_connection
 from sourcetrace_platform.migrations import apply_all
@@ -117,14 +118,31 @@ class Seeder:
         )
         self._ready = True
 
-    def document(self, name: str, pages: int = 1, with_png: bool = True) -> str:
+    def document(
+        self,
+        name: str,
+        pages: int = 1,
+        with_png: bool = True,
+        *,
+        mime_type: str = "application/pdf",
+        form_type: str | None = None,
+    ) -> str:
         self._ensure_ingest_run()
         doc_id = hashlib.sha256(name.encode()).hexdigest()
+        extension = "pdf" if mime_type == "application/pdf" else "html"
         self._exec(
             "INSERT INTO ingest_docs.documents (doc_id, doc_type, mime_type, file_path, byte_size, "
-            "page_count, source_uri, first_seen_run_id) "
-            "VALUES (%s, 'synthetic_invoice', 'application/pdf', %s, 10, %s, %s, %s)",
-            (doc_id, f"synthetic/{doc_id}.pdf", pages, f"synthetic://{name}", self.ingest_run_id),
+            "page_count, source_uri, form_type, first_seen_run_id) "
+            "VALUES (%s, 'synthetic_invoice', %s, %s, 10, %s, %s, %s, %s)",
+            (
+                doc_id,
+                mime_type,
+                f"synthetic/{doc_id}.{extension}",
+                pages,
+                f"synthetic://{name}",
+                form_type,
+                self.ingest_run_id,
+            ),
         )
         doc_run_id = uuid4()
         self._exec(
@@ -156,20 +174,25 @@ class Seeder:
         page: int = 1,
         bbox: tuple[float, float, float, float] = (0.1, 0.1, 0.4, 0.2),
         cited: bool = True,
+        normalized: object = None,
+        currency: str | None = None,
+        guard: str | None = GUARD_VERSION,
     ) -> UUID:
         extraction_id = uuid4()
         self._exec(
             "INSERT INTO extract.verified_extractions (extraction_id, doc_run_id, doc_id, "
             "doc_type, schema_version, field_path, value_raw, value_normalized, value_type, "
-            "currency) "
-            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', NULL)",
+            "currency, guard_version) "
+            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', %s, %s)",
             (
                 extraction_id,
                 self.doc_runs[doc_id],
                 doc_id,
                 field_path,
                 value_raw,
-                json.dumps(value_raw),
+                json.dumps(value_raw if normalized is None else normalized),
+                currency,
+                guard,
             ),
         )
         if cited:
@@ -179,6 +202,32 @@ class Seeder:
                 "VALUES (%s, %s, %s, %s, %s::real[], '{}', %s, 'exact', 1.0)",
                 (uuid4(), extraction_id, doc_id, page, list(bbox), value_raw),
             )
+        return extraction_id
+
+    def metadata_value(
+        self,
+        doc_id: str,
+        field_path: str,
+        value_raw: str,
+        detail: str | None = "SEC EDGAR metadata (accession 0000900001-26-000010, form 10-K)",
+    ) -> UUID:
+        extraction_id = uuid4()
+        self._exec(
+            "INSERT INTO extract.verified_extractions (extraction_id, doc_run_id, doc_id, "
+            "doc_type, schema_version, field_path, value_raw, value_normalized, value_type, "
+            "currency, provenance, provenance_detail) "
+            "VALUES (%s, %s, %s, 'synthetic_invoice', 'v1', %s, %s, %s::jsonb, 'string', NULL, "
+            "'metadata', %s)",
+            (
+                extraction_id,
+                self.doc_runs[doc_id],
+                doc_id,
+                field_path,
+                value_raw,
+                json.dumps(value_raw),
+                detail,
+            ),
+        )
         return extraction_id
 
     def citation(
@@ -195,11 +244,17 @@ class Seeder:
             (uuid4(), extraction_id, doc_id, page, list(bbox)),
         )
 
-    def review(self, doc_id: str, field_path: str, reason: str = "TOKEN_MISMATCH") -> None:
+    def review(
+        self,
+        doc_id: str,
+        field_path: str,
+        reason: str = "TOKEN_MISMATCH",
+        detail: str = "secret detail",
+    ) -> None:
         self._exec(
             "INSERT INTO extract.review_queue (review_id, doc_run_id, doc_id, schema_version, "
             "field_path, proposed_value, reason_code, reason_detail) "
-            "VALUES (%s, %s, %s, 'v1', %s, %s::jsonb, %s, 'secret detail')",
+            "VALUES (%s, %s, %s, 'v1', %s, %s::jsonb, %s, %s)",
             (
                 uuid4(),
                 self.doc_runs[doc_id],
@@ -207,6 +262,7 @@ class Seeder:
                 field_path,
                 json.dumps("raw-proposed"),
                 reason,
+                detail,
             ),
         )
 
@@ -273,13 +329,18 @@ class Seeder:
                 )
         return batch_id
 
-    def bench_run(self, runner: str = "claude", accuracies: tuple[float, ...] = (1.0, 0.5)) -> None:
+    def bench_run(
+        self,
+        runner: str = "claude",
+        accuracies: tuple[float, ...] = (1.0, 0.5),
+        run_status: str = "completed",
+    ) -> None:
         run_id = uuid4()
         self._exec(
             "INSERT INTO mcp_bench.bench_runs (run_id, run_key, golden_set_id, runner_name, "
             "client_version, model_id, billing_mode, status, config_hash) "
-            "VALUES (%s, %s, 'golden', %s, '1.0.0', 'model-x', 'subscription', 'completed', 'c')",
-            (run_id, str(run_id), runner),
+            "VALUES (%s, %s, 'golden', %s, '1.0.0', 'model-x', 'subscription', %s, 'c')",
+            (run_id, str(run_id), runner, run_status),
         )
         for index, accuracy in enumerate(accuracies):
             status = (

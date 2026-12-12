@@ -1,4 +1,5 @@
 import base64
+from collections.abc import Collection
 from pathlib import Path
 
 from core_verify import ParsedDocument, ParsedPage, format_page_tokens
@@ -39,6 +40,10 @@ def _format_system_prompt(doc_type: DocTypeSpec) -> str:
         "- For each extracted field, return `citation: {page_num, token_ids, source_quote}` "
         "listing the exact `token_ids` from the page where the value appears.\n"
         "- Set `source_quote` to the exact cited span from those tokens.\n"
+        "- For numbers, return `value` exactly as printed in the cited cell (digits and "
+        "separators as shown, never multiplied or rescaled). When the table declares a scale "
+        "such as thousands or millions, put the multiplier in `scale_factor` and cite the scale "
+        "declaration in `scale_citation`.\n"
         "- Never invent token IDs or ungrounded values. If a field cannot be verified from the "
         'document, set `status="refused"`, explain why in `refusal_reason`, and leave '
         "`citation=null`.\n\n"
@@ -47,15 +52,37 @@ def _format_system_prompt(doc_type: DocTypeSpec) -> str:
     )
 
 
+_TABLE_DUPLICATE_COVERAGE = 0.9
+
+
+def _table_is_duplicate_of_tokens(table: list[list[str]], token_words: frozenset[str]) -> bool:
+    """True when (nearly) every word of the table already appears in the page tokens."""
+    words = [word for row in table for cell in row for word in cell.split()]
+    if not words:
+        return True
+    covered = sum(1 for word in words if word in token_words)
+    return covered / len(words) >= _TABLE_DUPLICATE_COVERAGE
+
+
 def _format_page_tables(page: ParsedPage) -> str:
+    """Render tables whose text is not already present in the page tokens.
+
+    Tables extracted from the same words the token stream carries only repeat those tokens
+    (without citable IDs), so they are skipped to save prompt tokens.
+    """
     if not page.tables:
         return ""
+    token_words = frozenset(token.text for token in page.tokens)
     blocks: list[str] = []
     for table_idx, table in enumerate(page.tables, start=1):
+        if _table_is_duplicate_of_tokens(table, token_words):
+            continue
         row_lines = [
             " | ".join(cell for cell in row[:_MAX_TABLE_COLS]) for row in table[:_MAX_TABLE_ROWS]
         ]
         blocks.append(f"[Table {table_idx}]\n" + "\n".join(row_lines))
+    if not blocks:
+        return ""
     return "\n\nTables on page:\n" + "\n\n".join(blocks)
 
 
@@ -80,6 +107,15 @@ def _load_page_attachment(
     return MediaPart(mime_type="image/png", data_b64=encoded), len(raw)
 
 
+def _pages_for_prompt(
+    parsed_doc: ParsedDocument, page_nums: Collection[int] | None
+) -> list[ParsedPage]:
+    if page_nums is None:
+        return list(parsed_doc.pages)
+    wanted = set(page_nums)
+    return [page for page in parsed_doc.pages if page.page_num in wanted]
+
+
 def build_extraction_messages(
     parsed_doc: ParsedDocument,
     doc_type: DocTypeSpec,
@@ -87,8 +123,13 @@ def build_extraction_messages(
     locale_hint: str | None = None,
     max_page_chars: int = 120_000,
     include_page_images: bool = False,
+    page_nums: Collection[int] | None = None,
 ) -> list[Message]:
-    """Assemble system and user messages with token-ID indexed page text for extraction."""
+    """Assemble system and user messages with token-ID indexed page text for extraction.
+
+    ``page_nums`` restricts the prompt to those pages (chunked extraction); each page then
+    also carries its scale declaration so a chunk never loses the units of its tables.
+    """
     system_message = Message(role="system", content=_format_system_prompt(doc_type))
 
     header = (
@@ -103,13 +144,18 @@ def build_extraction_messages(
     attachments: list[MediaPart] = []
     used_image_bytes = 0
 
-    for page in parsed_doc.pages:
+    for page in _pages_for_prompt(parsed_doc, page_nums):
         token_text = format_page_tokens(page)
         table_text = _format_page_tables(page)
+        scale_text = ""
+        if page_nums is not None:
+            context = applicable_scale_context(parsed_doc, page.page_num)
+            if context:
+                scale_text = f"Scale context on this page (verify relevance): {context}\n"
         page_block = (
             f"\n--- Page {page.page_num} "
             f"(ocr_used={page.ocr_used}, ocr_confidence={page.ocr_confidence}) ---\n"
-            f"{token_text}{table_text}\n"
+            f"{scale_text}{token_text}{table_text}\n"
         )
         remaining = max_page_chars - used_chars
         if remaining <= 0:
@@ -155,12 +201,14 @@ def build_extraction_batches(
     locale_hint: str | None = None,
     max_page_chars: int = 120_000,
     include_page_images: bool = False,
+    page_nums: Collection[int] | None = None,
 ) -> list[list[Message]]:
     """Split token evidence into bounded requests without dropping or splitting tokens."""
+    prompt_pages = _pages_for_prompt(parsed_doc, page_nums)
     if include_page_images:
         sizes = [
             path.stat().st_size
-            for page in parsed_doc.pages
+            for page in prompt_pages
             if page.image_path
             for path in [Path(page.image_path)]
             if path.is_file() and path.stat().st_size > 0
@@ -173,6 +221,7 @@ def build_extraction_batches(
         locale_hint=locale_hint,
         max_page_chars=max_page_chars,
         include_page_images=include_page_images,
+        page_nums=page_nums,
     )
     if "[TRUNCATED:" not in single[1].content:
         if sum(len(message.content) for message in single) > MAX_BATCH_TEXT_CHARS:
@@ -188,7 +237,7 @@ def build_extraction_batches(
     total_chars = 0
     total_image_bytes = 0
     total_images = 0
-    for page in parsed_doc.pages:
+    for page in prompt_pages:
         page_header = (
             f"\n--- Page {page.page_num} (ocr_used={page.ocr_used}, "
             f"ocr_confidence={page.ocr_confidence}) ---\n"

@@ -1,9 +1,19 @@
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from core_verify import GUARD_VERSION
+
 BBox = tuple[float, float, float, float]
+
+# How exactly a highlight sits on its value. "token": the box was measured on the page, so it
+# covers the value. "line": the page layout was synthesised from text lines (HTML filings),
+# so the box marks the line that holds the value, not the number itself.
+BBoxPrecision = Literal["token", "line"]
+
+PDF_MIME = "application/pdf"
 
 
 @dataclass(slots=True, frozen=True)
@@ -24,6 +34,32 @@ class Fact:
     match_score: float | None
     image_path: str | None
     verified_at: datetime
+    provenance: str = "document"
+    provenance_detail: str | None = None
+    mime_type: str | None = None
+    form_type: str | None = None
+    citation_precision: str | None = None
+    # Version of the checks the value last passed; None for a value stored before it was kept.
+    guard_version: str | None = GUARD_VERSION
+
+    @property
+    def rechecked(self) -> bool:
+        """True when the value passed the current guards. A value taken from registry metadata is
+        never judged by the document guards, so it is not held to this."""
+        return self.from_metadata or self.guard_version == GUARD_VERSION
+
+    @property
+    def bbox_precision(self) -> BBoxPrecision:
+        """Token-precise when measured on a PDF page or on exact word geometry (HTML parsed
+        with it, recorded on the citation); rows from older parses stay line-level."""
+        if self.mime_type == PDF_MIME or self.citation_precision == "token":
+            return "token"
+        return "line"
+
+    @property
+    def from_metadata(self) -> bool:
+        """True for a value taken from trusted registry metadata, which has no page to cite."""
+        return self.provenance == "metadata"
 
 
 @dataclass(slots=True, frozen=True)
@@ -95,6 +131,16 @@ class ReportData:
             return ""
         return max(fact.verified_at for fact in self.facts).isoformat()
 
+    def restricted_to(self, doc_ids: frozenset[str]) -> "ReportData":
+        """A copy limited to the given documents; counts-only review rows are unchanged."""
+        return ReportData(
+            facts=[f for f in self.facts if f.doc_id in doc_ids],
+            reviews=self.reviews,
+            bench=self.bench,
+            recon=self.recon,
+            conflicts=[c for c in self.conflicts if c.doc_id in doc_ids],
+        )
+
 
 class SitePage(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -110,6 +156,7 @@ class SiteDocument(BaseModel):
 
     doc_id: str
     doc_type: str
+    title: str
     pages: list[SitePage]
     value_ids: list[str]
 
@@ -125,6 +172,10 @@ class SiteValue(BaseModel):
     currency: str | None
     page_num: int | None
     citation_id: str | None
+    provenance: str = "document"
+    provenance_detail: str | None = None
+    # False when the value was last checked under older rules than the current ones.
+    rechecked: bool = True
 
 
 class SiteRect(BaseModel):
@@ -147,6 +198,7 @@ class SiteCitation(BaseModel):
     rect: SiteRect
     match_method: str
     match_score: float | None
+    precision: BBoxPrecision = "token"
 
 
 class ReviewRowOut(BaseModel):
@@ -171,9 +223,17 @@ class SiteMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     verified_values: int
+    # Of the verified values: those that passed the current rules, and those that last passed
+    # under older ones and have not been rechecked since.
+    rechecked_values: int = 0
+    not_rechecked_values: int = 0
     documents: int
     citations: int
+    metadata_values: int = 0
     bbox_coverage: float
+    exact_highlights: int = 0
+    line_highlights: int = 0
+    exact_highlight_rate: float = 1.0
     reconciliation_batches: int
     reconciliation_conserved: int
     reconciliation_pass_rate: float

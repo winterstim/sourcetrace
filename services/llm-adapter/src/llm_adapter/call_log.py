@@ -3,8 +3,13 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
+import psycopg
+import structlog
+
 from llm_adapter.config import LLMAdapterSettings, has_database_url
 from sourcetrace_platform.db import get_connection
+
+_logger = structlog.get_logger("llm_adapter.call_log")
 
 CallLogStatus = Literal["ok", "refused", "schema_error", "rate_limited", "error"]
 
@@ -30,9 +35,25 @@ class CallLogRecord:
 
 
 def write_call_log(record: CallLogRecord, settings: LLMAdapterSettings) -> None:
-    """Persist a call audit record to llm_adapter.call_log when DATABASE_URL is configured."""
+    """Persist a call audit record to llm_adapter.call_log when DATABASE_URL is configured.
+
+    An audit-log failure never discards a provider result that was already paid for: it is
+    logged as a warning and the call continues.
+    """
     if not has_database_url(settings):
         return
+    try:
+        _insert_call_log(record, settings)
+    except (psycopg.Error, OSError) as exc:
+        _logger.warning(
+            "llm_call_log_write_failed",
+            run_id=str(record.run_id),
+            attempt=record.attempt,
+            error_type=type(exc).__name__,
+        )
+
+
+def _insert_call_log(record: CallLogRecord, settings: LLMAdapterSettings) -> None:
 
     with get_connection("llm_adapter", settings=settings) as conn:
         conn.execute(

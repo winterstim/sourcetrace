@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 
 from report.facts import is_cited
 from report.images import page_asset_name
+from report.labels import LINE_HIGHLIGHT_LABEL
 from report.models import ReportData
 from report.site_data import PAGES_SUBDIR
 from report.tables import Cell, Formula, Sheet
@@ -73,10 +74,32 @@ class GateError(RuntimeError):
         super().__init__(f"{len(failures)} publish gate failure(s): {summary}")
 
 
-def check_data(data: ReportData) -> list[GateFailure]:
+def check_data(data: ReportData, *, min_verified_values: int = 1) -> list[GateFailure]:
     """Gates that depend only on database content."""
     failures: list[GateFailure] = []
+    documents = len({fact.doc_id for fact in data.facts})
+    verified = len({fact.extraction_id for fact in data.facts})
+    if documents < 1 and min_verified_values > 0:
+        failures.append(GateFailure("empty_site", "no document has a verified value to publish"))
+    elif verified < min_verified_values:
+        failures.append(
+            GateFailure(
+                "empty_site",
+                f"{verified} verified value(s) is below the required minimum of "
+                f"{min_verified_values}",
+            )
+        )
     for fact in data.facts:
+        if fact.from_metadata:
+            # Registry metadata has no page to highlight; it must name its source instead.
+            if fact.citation_id is not None or not (fact.provenance_detail or "").strip():
+                failures.append(
+                    GateFailure(
+                        "unverified_value",
+                        f"{fact.doc_id[:12]} {fact.field_path} has inconsistent provenance",
+                    )
+                )
+            continue
         if fact.citation_id is None or fact.match_method is None:
             failures.append(
                 GateFailure(
@@ -133,6 +156,28 @@ def check_page_images(data: ReportData, site_dir: Path) -> list[GateFailure]:
         if not asset.is_file():
             failures.append(
                 GateFailure("bbox_coverage", f"missing page image for {fact.doc_id[:12]} p{key[1]}")
+            )
+    return failures
+
+
+def check_precision_labels(data: ReportData, site_dir: Path) -> list[GateFailure]:
+    """A line-level highlight must be labelled as such on its document page.
+
+    A box that covers a whole line must never read as an exact highlight on the number.
+    """
+    failures: list[GateFailure] = []
+    seen: set[str] = set()
+    for fact in data.facts:
+        if not is_cited(fact) or fact.bbox_precision != "line" or fact.doc_id in seen:
+            continue
+        seen.add(fact.doc_id)
+        page = site_dir / "docs" / f"{fact.doc_id}.html"
+        if not page.is_file() or LINE_HIGHLIGHT_LABEL not in page.read_text(encoding="utf-8"):
+            failures.append(
+                GateFailure(
+                    "bbox_precision",
+                    f"{fact.doc_id[:12]} has line-level boxes but its page does not say so",
+                )
             )
     return failures
 

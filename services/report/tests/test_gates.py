@@ -104,13 +104,16 @@ def test_missing_citation_is_unverified() -> None:
     ],
 )
 def test_broken_conservation_fails(overrides: dict[str, object]) -> None:
-    failures = check_data(ReportData(recon=[_recon(**overrides)]))
+    failures = check_data(ReportData(recon=[_recon(**overrides)]), min_verified_values=0)
     assert [f.gate for f in failures] == ["conservation"]
 
 
 @pytest.mark.parametrize("status", ["running", "failed", "partial"])
 def test_only_completed_batches_are_gated(status: str) -> None:
-    assert check_data(ReportData(recon=[_recon(status=status, loaded_rows=0)])) == []
+    assert (
+        check_data(ReportData(recon=[_recon(status=status, loaded_rows=0)]), min_verified_values=0)
+        == []
+    )
 
 
 def test_size_gate_boundary() -> None:
@@ -254,7 +257,7 @@ def test_failed_and_partial_batches_do_not_block_but_are_listed(
     seed.sync_status()
     seed.batch()
     bad = seed.batch(loaded=1, quarantined=1, header_loaded=0, status="partial")
-    build_report(report_settings, skip_sheets=True)
+    build_report(report_settings.model_copy(update={"min_verified_values": 0}), skip_sheets=True)
     metrics = json.loads((report_settings.dist_dir / "site/data/metrics.json").read_text())
     assert metrics["reconciliation_batches"] == 1
     assert [b["batch_id"] for b in metrics["reconciliation_unchecked"]] == [str(bad)]
@@ -394,3 +397,30 @@ def test_phone_formats_with_a_clear_signal_are_blocked(text: str, tmp_path: Path
     assert [f.detail.split(": ")[1] for f in scan_site(tmp_path, ScanPolicy())] == [
         "matches phone_number"
     ]
+
+
+def test_metadata_value_needs_no_citation_but_must_name_its_source() -> None:
+    metadata = {
+        "citation_id": None,
+        "page_num": None,
+        "bbox_norm": None,
+        "match_method": None,
+        "match_score": None,
+        "provenance": "metadata",
+        "provenance_detail": "SEC EDGAR metadata (form 10-K)",
+    }
+    assert check_data(ReportData(facts=[_fact(), _fact(extraction_id="m", **metadata)])) == []
+    for broken in ({"provenance_detail": None}, {"provenance_detail": " "}, {"citation_id": "c"}):
+        failures = check_data(
+            ReportData(facts=[_fact(), _fact(extraction_id="m", **{**metadata, **broken})])
+        )
+        assert [f.gate for f in failures] == ["unverified_value"]
+
+
+def test_a_document_value_without_citation_still_fails_even_next_to_metadata() -> None:
+    failures = check_data(
+        ReportData(
+            facts=[_fact(citation_id=None, match_method=None, page_num=None, bbox_norm=None)]
+        )
+    )
+    assert [f.gate for f in failures] == ["unverified_value"]

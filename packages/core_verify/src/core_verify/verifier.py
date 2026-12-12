@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -8,6 +8,9 @@ from typing import Literal
 
 from rapidfuzz import fuzz
 
+from core_verify.cells import apply_cell_guard, trim_row_label_citations
+from core_verify.currency import apply_currency_guard, normalize_currency_symbols
+from core_verify.labels import FieldLabels, apply_label_guard
 from core_verify.models import (
     VALID_VALUE_TYPES,
     BBoxNorm,
@@ -37,6 +40,8 @@ from core_verify.normalize import (
     parse_decimal_value,
     to_minor_units,
 )
+from core_verify.period_dates import document_period
+from core_verify.periods import apply_period_guard
 from core_verify.scale import apply_scale_guard
 from core_verify.tokens import DEFAULT_PADDED_BOX_EPS, tokens_in_padded_box, union_bbox
 
@@ -432,15 +437,33 @@ def _verify_numeric_candidate(
     cited_raw = " ".join(t.text for t in cited_tokens)
     value_raw = str(candidate.value)
     token_dec = _extract_token_decimal(cited_tokens, locale_hint=locale_hint)
-    if token_dec is None or token_dec != cand_dec:
+    # A model may return the value already multiplied by the table scale. That is accepted
+    # only as the printed cell times the candidate's own, verified scale_factor, and is then
+    # stored exactly like an unscaled answer (the printed cell plus scale_factor).
+    prescaled = (
+        token_dec is not None
+        and candidate.scale_factor > 1
+        and token_dec != cand_dec
+        and cand_dec == token_dec * Decimal(candidate.scale_factor)
+    )
+    if token_dec is None or (token_dec != cand_dec and not prescaled):
         return _reject(
             candidate,
             ReasonCode.VALUE_MISMATCH,
             f"Numeric value {cand_dec} does not match cited tokens {cited_raw!r}",
         )
 
+    cell_dec = cand_dec
+    if prescaled:
+        assert token_dec is not None
+        scale_rejection = _verify_scale_citation(candidate, pages_by_num, tokens_by_page)
+        if scale_rejection is not None:
+            return scale_rejection
+        cell_dec = token_dec
+        value_raw = str(cell_dec)
+
     quote_dec = parse_decimal_value(citation.source_quote, locale_hint=locale_hint)
-    if quote_dec is not None and quote_dec != cand_dec:
+    if quote_dec is not None and quote_dec != cell_dec:
         return _reject(
             candidate,
             ReasonCode.VALUE_MISMATCH,
@@ -456,11 +479,12 @@ def _verify_numeric_candidate(
             f"Currency {norm_currency} conflicts with cited tokens or source_quote",
         )
 
-    scale_rejection = _verify_scale_citation(candidate, pages_by_num, tokens_by_page)
-    if scale_rejection is not None:
-        return scale_rejection
+    if not prescaled:
+        scale_rejection = _verify_scale_citation(candidate, pages_by_num, tokens_by_page)
+        if scale_rejection is not None:
+            return scale_rejection
 
-    scaled_val = cand_dec * Decimal(candidate.scale_factor)
+    scaled_val = cell_dec * Decimal(candidate.scale_factor)
     minor_units = to_minor_units(scaled_val)
     assert minor_units is not None
     match_method: Literal["exact", "normalized"] = (
@@ -473,7 +497,7 @@ def _verify_numeric_candidate(
             amount_minor_units=minor_units,
             currency=norm_currency,
             scale_factor=candidate.scale_factor,
-            raw_numeric=str(cand_dec),
+            raw_numeric=str(cell_dec),
         ),
         currency=norm_currency,
         scale_factor=candidate.scale_factor,
@@ -700,12 +724,21 @@ def _verify_candidate(
     )
 
 
+def prepare_candidates(
+    parsed_doc: ParsedDocument, candidates: list[FieldCandidate]
+) -> list[FieldCandidate]:
+    """Put candidates in canonical form before any guard: ISO currency codes and citations
+    that name the figure's cell and nothing but its row label."""
+    return trim_row_label_citations(parsed_doc, normalize_currency_symbols(parsed_doc, candidates))
+
+
 def verify_extraction(
     parsed_doc: ParsedDocument,
     candidates: list[FieldCandidate],
     locale_hint: str | None = None,
 ) -> VerificationReport:
     """Deterministically verify extracted field candidates against parsed document tokens."""
+    candidates = prepare_candidates(parsed_doc, candidates)
     pages_by_num = {page.page_num: page for page in parsed_doc.pages}
     tokens_by_page = {
         page.page_num: {token.token_id: token for token in page.tokens} for page in parsed_doc.pages
@@ -723,6 +756,9 @@ def verify_extraction(
             locale_hint=locale_hint,
         )
         if isinstance(outcome, VerifiedField):
+            page = pages_by_num.get(outcome.page_num)
+            if page is not None and outcome.provenance == "document":
+                outcome = outcome.model_copy(update={"bbox_precision": page.bbox_precision})
             verified.append(outcome)
         else:
             rejected.append(outcome)
@@ -736,6 +772,11 @@ def verify_extraction_with_scale_guard(
     locale_hint: str | None = None,
     *,
     scale_field_paths: Collection[str] = (),
+    period_field_paths: Collection[str] = (),
+    total_field_paths: Collection[str] = (),
+    document_period_end: date | None = None,
+    document_form_type: str | None = None,
+    field_labels: Mapping[str, FieldLabels] | None = None,
 ) -> VerificationReport:
     """Verify candidates after rejecting unproven scaled values.
 
@@ -743,9 +784,52 @@ def verify_extraction_with_scale_guard(
     example "in thousands"). Candidates for those fields are rejected with SCALE_UNVERIFIED
     unless a matching declaration is found near their citation. Callers take the list from
     their own field schema.
+
+    ``period_field_paths`` lists fields read from period-by-period tables; a cited cell must
+    be in the column of the most recent period or the candidate is rejected (VALUE_MISMATCH).
+    The period must also be the one the document reports on: its end is read from the cover
+    page (or ``document_period_end`` when the caller has a trusted record of it) and the form
+    (``document_form_type``, for example "10-Q") fixes the length of the period.
+
+    ``total_field_paths`` lists fields that must be a consolidated total (total revenue,
+    operating income): a cell inside a named segment block, or in a table whose columns are
+    segments, is rejected for them.
+
+    ``field_labels`` maps a field to the row labels and phrases that name it; a cited cell
+    must be on a row with such a label (a bare "Total" row takes its meaning from the heading
+    of its block or the caption of its table) and a number quoted from running text must be in
+    a sentence with such a phrase and be followed by a scale word. Numbers cited from a table
+    must be the whole of one cell, with its sign, and not a percentage.
     """
-    safe, scale_rejected = apply_scale_guard(parsed_doc, candidates, scale_field_paths)
+    labels = field_labels or {}
+    candidates = prepare_candidates(parsed_doc, candidates)
+    safe, scale_rejected = apply_scale_guard(
+        parsed_doc,
+        candidates,
+        scale_field_paths,
+        prose_scaled_paths=set(labels) & set(scale_field_paths),
+    )
+    period = (
+        document_period(parsed_doc, period_end=document_period_end, form_type=document_form_type)
+        if period_field_paths
+        else None
+    )
+    safe, period_rejected = apply_period_guard(
+        parsed_doc, safe, period_field_paths, doc_period=period, total_field_paths=total_field_paths
+    )
+    safe, label_rejected = apply_label_guard(parsed_doc, safe, labels, total_field_paths)
+    amount_paths = {*scale_field_paths, *period_field_paths, *total_field_paths, *labels}
+    safe, currency_rejected = apply_currency_guard(parsed_doc, safe, amount_paths)
+    safe, cell_rejected = apply_cell_guard(parsed_doc, safe, amount_paths)
     report = verify_extraction(parsed_doc, safe, locale_hint)
     return VerificationReport(
-        verified=report.verified, rejected=[*scale_rejected, *report.rejected]
+        verified=report.verified,
+        rejected=[
+            *scale_rejected,
+            *period_rejected,
+            *label_rejected,
+            *currency_rejected,
+            *cell_rejected,
+            *report.rejected,
+        ],
     )

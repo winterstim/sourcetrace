@@ -138,5 +138,52 @@ def test_unchanged_extract_rerun_keeps_citation_ids_and_verified_at(
     run_extract(settings=clean_extract_env)
     first = snapshot()
     assert first
-    run_extract(settings=clean_extract_env)
+    run_extract(settings=clean_extract_env, force=True)
     assert snapshot() == first
+
+
+def test_report_builds_after_a_run_where_every_document_was_skipped(
+    clean_extract_env: ExtractSettings,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("extract.engine.call_structured", _fake_call_structured)
+    day1_data = tmp_path / "day1" / "data"
+    failed1, _ingested, images1 = _run_day(
+        clean_extract_env, data_dir=day1_data, dist_dir=tmp_path / "day1" / "dist"
+    )
+    assert failed1 == 0 and images1 >= 2
+    with get_connection("extract", settings=clean_extract_env) as conn:
+        conn.execute("UPDATE extract.extraction_runs SET status = 'completed'")
+        conn.commit()
+
+    # A fresh runner: no data directory at all, so no page image exists anywhere.
+    shutil.rmtree(day1_data)
+    day2_data = tmp_path / "day2" / "data"
+    ingest_settings = IngestDocsSettings(
+        env="ci", database_url=clean_extract_env.database_url, data_dir=day2_data
+    )
+    run_ingest("synthetic", seed=42, synthetic_count=2, settings=ingest_settings)
+    extract_settings = clean_extract_env.model_copy(update={"data_dir": day2_data})
+    assert not list((day2_data / "artifacts").rglob("*.png"))
+
+    def no_model(*_: object, **__: object) -> object:
+        raise AssertionError("skipped documents must not reach the model")
+
+    monkeypatch.setattr("extract.engine.call_structured", no_model)
+    summary = run_extract(settings=extract_settings)
+    assert (summary.docs_attempted, summary.docs_skipped, summary.docs_rendered) == (0, 2, 2)
+
+    dist = tmp_path / "day2" / "dist"
+    build_report(
+        ReportSettings(
+            env="ci",
+            database_url=SecretStr(clean_extract_env.database_url.get_secret_value()),
+            data_dir=day2_data,
+            dist_dir=dist,
+            build_dir=dist.parent / "build",
+            site_base_url="https://site.example/",
+        ),
+        skip_sheets=True,
+    )
+    assert len(sorted((dist / "site").rglob("*.webp"))) == images1
