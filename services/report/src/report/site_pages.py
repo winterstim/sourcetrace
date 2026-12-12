@@ -135,6 +135,15 @@ def _doc_title(document: SiteDocument) -> str:
     return document.title
 
 
+def _title_parts(title: str) -> dict[str, str]:
+    """Split "Company - Form, dated X" into display parts; presentation only."""
+    company, sep, rest = title.partition(" - ")
+    if not sep:
+        return {"company": title, "form": "", "when": ""}
+    form, _, when = rest.partition(", ")
+    return {"company": company, "form": form, "when": when}
+
+
 def _value_key(doc_id: str, value_id: str) -> tuple[str, str]:
     """Anchor ids repeat across documents, so a value is only identified with its document."""
     return doc_id, value_id
@@ -309,6 +318,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
             {
                 "href": f"docs/{doc.doc_id}.html",
                 "title": _doc_title(doc),
+                **_title_parts(_doc_title(doc)),
                 "value_count": len(doc.value_ids),
             }
             for doc in _sort_key_documents(site)
@@ -386,6 +396,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
                         if key in citations_by_value and citations_by_value[key].precision == "line"
                         else ""
                     ),
+                    "is_metadata": value.provenance == "metadata",
                     "source_detail": value.provenance_detail or "",
                     "stale": not value.rechecked,
                     "linked": key in citations_by_value,
