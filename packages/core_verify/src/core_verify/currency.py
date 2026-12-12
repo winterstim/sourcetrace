@@ -1,0 +1,157 @@
+"""Currency guard: a cited amount must be in the currency its table or sentence is in.
+
+A candidate states the currency it was read in ("USD"). Next to the table (its caption, scale
+note and cells) or in the sentence of a figure quoted from text, symbols, ISO codes and
+currency names say what the amounts are. A candidate whose currency is not among them is read
+in the wrong unit, whatever its digits say. When nothing names a currency, or only the plain
+dollar sign appears, the candidate stands.
+"""
+
+import re
+from collections.abc import Collection
+
+from core_verify.labels import caption_of
+from core_verify.models import (
+    FieldCandidate,
+    ParsedDocument,
+    ParsedPage,
+    ReasonCode,
+    RejectedField,
+)
+from core_verify.periods import locate_cell
+from core_verify.prose import has_digit, is_prose_citation, sentence_of, token_indexes
+
+_SYMBOLS = {
+    "€": {"EUR"},
+    "£": {"GBP"},
+    "¥": {"JPY", "CNY"},
+    "₹": {"INR"},
+    "₩": {"KRW"},
+    "₽": {"RUB"},
+    "₪": {"ILS"},
+    "us$": {"USD"},
+    "c$": {"CAD"},
+    "a$": {"AUD"},
+    "hk$": {"HKD"},
+}
+_NAMES = (
+    (r"\beuros?\b", {"EUR"}),
+    (r"\bpounds? sterling\b|\bsterling\b|\bbritish pounds?\b", {"GBP"}),
+    (r"\bjapanese yen\b|\byen\b", {"JPY"}),
+    (r"\byuan\b|\brenminbi\b|\brmb\b", {"CNY"}),
+    (r"\bswiss francs?\b", {"CHF"}),
+    (r"\bcanadian dollars?\b", {"CAD"}),
+    (r"\baustralian dollars?\b", {"AUD"}),
+    (r"\bhong kong dollars?\b", {"HKD"}),
+    (r"\b(?:u\.?s\.?|united states) dollars?\b", {"USD"}),
+    (r"\bindian rupees?\b|\brupees?\b", {"INR"}),
+    (r"\bbrazilian reais\b|\breais\b", {"BRL"}),
+    (r"\bmexican pesos?\b", {"MXN"}),
+)
+_ISO = frozenset(
+    [
+        "USD",
+        "EUR",
+        "GBP",
+        "JPY",
+        "CNY",
+        "RMB",
+        "CHF",
+        "CAD",
+        "AUD",
+        "HKD",
+        "INR",
+        "KRW",
+        "BRL",
+        "MXN",
+        "SEK",
+        "NOK",
+        "DKK",
+        "PLN",
+        "RUB",
+        "ILS",
+        "SGD",
+        "NZD",
+        "ZAR",
+        "TWD",
+        "THB",
+    ]
+)
+_ISO_RE = re.compile(r"(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])")
+_WINDOW_TOKENS = 30
+
+
+def currencies_named(text: str, *, names: bool = True) -> set[str]:
+    """ISO codes of the currencies that ``text`` names by symbol, code and, if asked, name."""
+    found: set[str] = set()
+    lowered = text.casefold()
+    for symbol, codes in _SYMBOLS.items():
+        if symbol in lowered:
+            found |= codes
+    for pattern, codes in _NAMES if names else ():
+        if re.search(pattern, lowered):
+            found |= codes
+    for code in _ISO_RE.findall(text):
+        if code in _ISO:
+            found.add("CNY" if code == "RMB" else code)
+    return found
+
+
+def _named_around(page: ParsedPage, cited: list[int]) -> set[str]:
+    """The currencies named around a cited figure: by symbol or code in the cells of its table,
+    by name too in its caption and scale note or in its sentence."""
+    layouts = page.table_layouts
+    located = locate_cell(page, cited) if layouts is not None else None
+    if located is not None and layouts is not None:
+        t, _row, _cell = located
+        table_text = " ".join(" ".join(row) for row in page.tables[t])
+        layout = layouts[t]
+        start = max(0, layout.start - _WINDOW_TOKENS)
+        near = " ".join(tok.text for tok in page.tokens[start : layout.start])
+        return currencies_named(f"{caption_of(page, layout)} {near}") | currencies_named(
+            table_text, names=False
+        )
+    if layouts is None or is_prose_citation(page, cited):
+        numeric = [i for i in cited if has_digit(page.tokens[i].text)]
+        return currencies_named(sentence_of(page, numeric[0])) if numeric else set()
+    return set()
+
+
+def apply_currency_guard(
+    parsed_doc: ParsedDocument,
+    candidates: list[FieldCandidate],
+    field_paths: Collection[str],
+) -> tuple[list[FieldCandidate], list[RejectedField]]:
+    """Reject candidates whose stated currency is not the one named around their citation."""
+    paths = set(field_paths)
+    pages = {page.page_num: page for page in parsed_doc.pages}
+    safe: list[FieldCandidate] = []
+    rejected: list[RejectedField] = []
+    for candidate in candidates:
+        problem: str | None = None
+        page = pages.get(candidate.citation.page_num) if candidate.citation else None
+        if (
+            candidate.field_path in paths
+            and candidate.status == "extracted"
+            and candidate.currency
+            and candidate.citation is not None
+            and page is not None
+        ):
+            cited = token_indexes(page, candidate.citation.token_ids)
+            named = _named_around(page, cited) if cited else set()
+            code = candidate.currency.strip().upper()
+            if named and code not in named:
+                problem = f"the amounts are in {', '.join(sorted(named))}, not {code}"
+        if problem is None:
+            safe.append(candidate)
+        else:
+            rejected.append(
+                RejectedField(
+                    field_path=candidate.field_path,
+                    proposed_value=candidate.value,
+                    proposed_citation=candidate.citation,
+                    reason_code=ReasonCode.VALUE_MISMATCH,
+                    reason_detail=f"Currency mismatch: {problem}",
+                )
+            )
+    return safe, rejected

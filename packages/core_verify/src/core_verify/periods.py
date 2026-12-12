@@ -50,7 +50,8 @@ _PERIOD_PHRASE_RE = re.compile(
 _PERIOD_KEYWORD_RE = re.compile(r"\b(?:ended|ending|as\s+of|fiscal(?:\s+year)?)\b", re.IGNORECASE)
 _SENTENCE_END_RE = re.compile(r"[.!?]\s+(?=[A-Z])")
 _NOT_A_PERIOD_RE = re.compile(
-    r"\b(?:change|variance|prior|versus|vs\.?|increase|decrease|growth|difference)\b|%",
+    r"\b(?:change|variance|prior|versus|vs\.?|increase|decrease|growth|difference"
+    r"|percent(?:age)?s?|margin|mix)\b|%",
     re.IGNORECASE,
 )
 _QUARTER_RE = re.compile(
@@ -62,6 +63,12 @@ _ANNUAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Tokens of a column that covers a part of a year, or a running total, however it is dated.
+_PARTIAL_PERIOD_RE = re.compile(
+    r"\bq[1-4]\b|\b(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter\b|\bytd\b"
+    r"|\byear[- ]to[- ]date\b|\bcumulative\b|\binception\b|\bquarters?\b|\bquarterly\b",
+    re.IGNORECASE,
+)
 _Cell = tuple[int, int, int, int]
 
 
@@ -116,17 +123,6 @@ def _period_years(text: str) -> list[int]:
     return years
 
 
-def _caption_years(page: ParsedPage, layout: TableLayout) -> list[int]:
-    """Years of the period phrase in the text right above the table, up to the previous table."""
-    previous_end = max(
-        (other.end for other in page.table_layouts or [] if other.end <= layout.start), default=0
-    )
-    first = max(previous_end, layout.start - _CAPTION_TOKENS)
-    text = " ".join(token.text for token in page.tokens[first : layout.start])
-    phrases = _PERIOD_PHRASE_RE.findall(text)
-    return _period_years(phrases[-1]) if phrases else []
-
-
 def _page_latest_year(page: ParsedPage, own: list[int]) -> int:
     """Most recent period year named in any table header of the page (including ``own``)."""
     latest = max(own, default=0)
@@ -137,78 +133,6 @@ def _page_latest_year(page: ParsedPage, own: list[int]) -> int:
             for text in row:
                 latest = max(latest, *(_years(text) or [0]))
     return latest
-
-
-def _legacy_period_problem(
-    table: list[list[str]],
-    layout: TableLayout,
-    row_i: int,
-    cell_i: int,
-    page: ParsedPage | None = None,
-) -> str | None:
-    """Return a mismatch description for the cited cell, or None when it is acceptable."""
-    header_rows = 0
-    while (
-        header_rows < min(row_i, _MAX_HEADER_ROWS)
-        and header_rows < len(table)
-        and is_header_row(table[header_rows])
-    ):
-        header_rows += 1
-    if row_i < header_rows or row_i >= len(table):
-        return None
-    data = table[row_i]
-    value_cells = [i for i, text in enumerate(data) if i > 0 and _has_digit(text)]
-    if cell_i not in value_cells:
-        return None
-    ordinal = value_cells.index(cell_i)
-
-    # The header row that names the most periods, the last one on ties.
-    year_row = -1
-    most = 0
-    for h in range(header_rows):
-        count = sum(1 for i, text in enumerate(table[h]) if i > 0 and YEAR_RE.search(text))
-        if count and count >= most:
-            year_row, most = h, count
-    cited_cell = layout.cells[row_i][cell_i]
-    header_text = " ".join(" ".join(table[h]) for h in range(header_rows))
-
-    if year_row < 0:
-        if ordinal == 0:
-            return None
-        return _table_wide_period_problem(
-            table, layout, page, header_rows, value_cells, ordinal, header_text
-        )
-
-    year_cells = [i for i, text in enumerate(table[year_row]) if i > 0 and YEAR_RE.search(text)]
-
-    def year_of(i: int) -> int:
-        return max(int(m) for m in YEAR_RE.findall(table[year_row][i]))
-
-    latest = max(year_of(i) for i in year_cells)
-    cited_year: int | None = None
-    if len(year_cells) == len(value_cells):
-        cited_year = year_of(year_cells[ordinal])
-    elif cited_cell[2] >= 0:
-        covering = [i for i in _covering(layout.cells[year_row], cited_cell[2]) if i in year_cells]
-        if len(covering) == 1:
-            cited_year = year_of(covering[0])
-    if cited_year is None:
-        return "the period of the cited column cannot be determined"
-    if cited_year != latest:
-        return f"cited column is {cited_year}, most recent period is {latest}"
-
-    if _QUARTER_RE.search(header_text) and _ANNUAL_RE.search(header_text):
-        if cited_cell[2] < 0:
-            return "table mixes quarterly and annual columns and the column cannot be located"
-        labels = [
-            table[h][i]
-            for h in range(header_rows)
-            for i in _covering(layout.cells[h], cited_cell[2])
-        ]
-        label_text = " ".join(labels)
-        if _QUARTER_RE.search(label_text) and not _ANNUAL_RE.search(label_text):
-            return "cited column is quarterly while the table has an annual column"
-    return None
 
 
 _SIGNS = SIGNS
@@ -280,12 +204,14 @@ def _hits(
     if len(entries) == n_values:
         return [entries[ordinal]]
     if col >= 0:
-        return [
+        found = [
             i
             for i in entries
             if layout.cells[h][i][2] >= 0
             and layout.cells[h][i][2] <= col < layout.cells[h][i][2] + layout.cells[h][i][3]
         ]
+        if found or len(entries) != 1:
+            return found
     if len(entries) == 1:
         return entries
     return None
@@ -357,6 +283,41 @@ def _segment_label_count(table: list[list[str]], hdr: list[int]) -> int:
     return segments
 
 
+_HEADER_STOP_WORDS = frozenset(
+    {
+        *("a", "an", "and", "as", "at", "by", "end", "for", "in", "of", "on", "or", "s"),
+        *("the", "to"),
+        *("ended", "ending", "since", "total", "consolidated", "fiscal", "fy", "ytd", "us", "usd"),
+        *("cumulative", "inception", "unaudited", "audited", "note", "notes", "actual", "amount"),
+        *("amounts", "reported", "restated", "previously", "dollars", "dollar"),
+        *("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
+        *("eleven", "twelve", "thirteen", "twenty", "twenty-six", "fifty", "fifty-two"),
+        *("fifty-three",),
+        *("days", "day", "first", "second", "third", "fourth", "half", "latest", "current"),
+    }
+)
+_HEADER_WORD_RE = re.compile(r"[a-z]+(?:['\u2019][a-z]+)?", re.IGNORECASE)
+_Q_TOKEN_RE = re.compile(r"\bq[1-4]\b|\bfy\s*\d{2}\b", re.IGNORECASE)
+
+
+def header_names_something_else(text: str) -> bool:
+    """Whether a column header says more than a period, "total" or "consolidated".
+
+    A header such as "Cloud 2025" or "Parent" names the thing the column adds up (a segment, an
+    entity); its figures are not those of the whole.
+    """
+    plain = text.strip()
+    if not plain or is_scale_or_unit_note(plain) or _NOT_A_PERIOD_RE.search(plain):
+        return False
+    stripped = _Q_TOKEN_RE.sub(" ", _PERIODISH_RE.sub(" ", plain))
+    stripped = " ".join(span for span in re.split(r"\d+", stripped))
+    for word in _HEADER_WORD_RE.findall(stripped):
+        low = word.casefold().replace("\u2019", "'")
+        if low not in _HEADER_STOP_WORDS and low.rstrip("s") not in _HEADER_STOP_WORDS:
+            return True
+    return False
+
+
 def has_segment_columns(table: list[list[str]]) -> bool:
     """True when the leading header rows of ``table`` name two or more non-period columns."""
     header_rows = 0
@@ -375,10 +336,18 @@ def _segment_problem(
     n_values: int,
 ) -> str | None:
     """A table whose columns are segments is only quoted from its total column."""
+    col = layout.cells[row_i][cell_i][2]
+    for h in hdr:
+        row = table[h]
+        if is_section_row(row):
+            continue
+        entries = [i for i, t in enumerate(row) if i > 0 and t.strip() and t.strip() not in _SIGNS]
+        hits = _hits(layout, h, entries, col, ordinal, n_values) or []
+        if any(header_names_something_else(row[i]) for i in hits):
+            return "cited column is a segment column, named by something other than a period"
     segments = _segment_label_count(table, hdr)
     if segments < 2:
         return None
-    col = layout.cells[row_i][cell_i][2]
     for h in hdr:
         row = table[h]
         if is_section_row(row):
@@ -410,6 +379,17 @@ def _caption_span(page: ParsedPage | None, layout: TableLayout) -> Span:
         dates=tuple(parse_dates(text[last:stop])),
         months=parse_months(text[max(0, last - 30) : stop]),
     )
+
+
+def _caption_text(page: ParsedPage | None, layout: TableLayout) -> str:
+    """The words right above the table, up to the previous table."""
+    if page is None:
+        return ""
+    previous_end = max(
+        (other.end for other in page.table_layouts or [] if other.end <= layout.start), default=0
+    )
+    first = max(previous_end, layout.start - _CAPTION_TOKENS)
+    return " ".join(token.text for token in page.tokens[first : layout.start])
 
 
 def _duration_problem(
@@ -454,6 +434,33 @@ def _unusable_period(doc: DocumentPeriod | None) -> str | None:
     if not doc.consistent:
         return "the document period differs between its cover page and its record"
     return None
+
+
+def column_header_texts(
+    table: list[list[str]], layout: TableLayout, row_i: int, cell_i: int
+) -> tuple[list[str], int]:
+    """Header texts that label the column of a cell, and the number of value columns of its row."""
+    header_rows = 0
+    while (
+        header_rows < min(row_i, _MAX_HEADER_ROWS)
+        and header_rows < len(table)
+        and is_header_row(table[header_rows])
+    ):
+        header_rows += 1
+    if row_i < header_rows or row_i >= len(table):
+        return [], 0
+    value_cells = [i for i, text in enumerate(table[row_i]) if i > 0 and _has_digit(text)]
+    if cell_i not in value_cells:
+        return [], 0
+    hdr = list(range(header_rows))
+    runs = _period_runs(table, header_rows, row_i)
+    block = [(a, b) for a, b in runs if has_column_labels(table[a:b])]
+    if block:
+        hdr = list(range(*block[-1]))
+    labels = _header_labels(
+        table, layout, hdr, row_i, cell_i, value_cells.index(cell_i), len(value_cells)
+    )
+    return [*labels.global_texts, *labels.covering], len(value_cells)
 
 
 def _judge_cell(
@@ -531,7 +538,10 @@ def _judge_cell(
         table_dates.extend(other.dates)
         table_months |= other.months
 
-    if cited_date is None and not col_span.dates and own_section is None:
+    # The caption only dates a table whose columns carry no dates of their own: a column with
+    # no period beside columns that have one is not given the caption's.
+    caption = Span()
+    if cited_date is None and not col_span.dates and own_section is None and not table_dates:
         caption = _caption_span(page, layout)
         if len(caption.dates) == 1:
             cited_date = caption.dates[0]
@@ -545,9 +555,14 @@ def _judge_cell(
     if cited_date is None:
         if col_span.dates or table_dates:
             return Judgement("the period of the cited column cannot be determined")
-        # No period information at all: keep the position-based judgement.
-        legacy = _legacy_period_problem(table, layout, row_i, cell_i, page)
-        return Judgement(legacy)
+        return Judgement("the table has no period header, its columns cannot be dated")
+
+    own_text = " ".join(
+        [*labels.covering, *([table[r][0] for r, _sp in sections if block_start <= r < row_i])]
+    )
+    own_dates = [*col_span.dates, *(own_section.dates if own_section is not None else ())]
+    if _PARTIAL_PERIOD_RE.search(own_text) and not any(d.is_full() for d in own_dates):
+        return Judgement("cited column is a quarter or a running total without a full date")
 
     newest = max(table_dates, key=PartialDate.key)
     if _older(cited_date, newest):
@@ -564,6 +579,10 @@ def _judge_cell(
     duration = _duration_problem(frozenset(months), table_months, doc)
     if duration is not None:
         return Judgement(duration)
+    if doc is not None and doc.expected_months == 12 and 12 not in months:
+        scope_text = " ".join([own_text, *labels.global_texts, _caption_text(page, layout)])
+        if _QUARTER_RE.search(scope_text) or _PARTIAL_PERIOD_RE.search(scope_text):
+            return Judgement("the table is quarterly while the report covers a year")
     return Judgement(None, CellRank(full_date=cited_date.is_full(), total_column=True))
 
 
@@ -591,7 +610,11 @@ def _prose_judgement(page: ParsedPage, cited: list[int], doc: DocumentPeriod | N
         return Judgement()
     first = cited[0]
     texts = [token.text for token in page.tokens]
-    before = " ".join(texts[max(0, first - _PROSE_BEFORE_TOKENS) : first])
+    # Text before a table does not speak for a sentence that follows it.
+    table_end = max(
+        (layout.end for layout in page.table_layouts or [] if layout.end <= first), default=0
+    )
+    before = " ".join(texts[max(0, first - _PROSE_BEFORE_TOKENS, table_end) : first])
     after = " ".join(texts[first : first + _PROSE_AFTER_TOKENS])
     # Only the sentence of the cited number speaks for it.
     ends = list(_SENTENCE_END_RE.finditer(before))
@@ -759,41 +782,6 @@ def segment_row_problem(page: ParsedPage, token_ids: list[str]) -> str | None:
     if sum(1 for other in blocks if label in other.keys) < 2:
         return None
     return f"cited cell is inside the segment block {heading!r}, not the consolidated total"
-
-
-def _table_wide_period_problem(
-    table: list[list[str]],
-    layout: TableLayout,
-    page: ParsedPage | None,
-    header_rows: int,
-    value_cells: list[int],
-    ordinal: int,
-    header_text: str,
-) -> str | None:
-    """Judge a later column of a table whose columns carry no year of their own.
-
-    The period then has to come from a label cell of the header rows ("Three Months Ended
-    Jul 26, 2026") or from the caption right above the table, and it must be the latest
-    period shown on the page. Several periods are only usable when there is exactly one per
-    value column. Everything else stays rejected.
-    """
-    reason = "no period header and the cited cell is not the first value column"
-    if page is None or _NOT_A_PERIOD_RE.search(header_text):
-        return reason
-    label_text = " ".join(table[h][0] for h in range(header_rows) if table[h])
-    years = _period_years(label_text) or _period_years(header_text) or _caption_years(page, layout)
-    if not years:
-        return reason
-    if len(years) == 1:
-        if years[0] < _page_latest_year(page, years):
-            return f"table period {years[0]} is not the most recent period on the page"
-        return None
-    if len(years) != len(value_cells):
-        return "the period of the cited column cannot be determined"
-    cited_year = years[ordinal]
-    if cited_year != max(years):
-        return f"cited column is {cited_year}, most recent period is {max(years)}"
-    return None
 
 
 def apply_period_guard(

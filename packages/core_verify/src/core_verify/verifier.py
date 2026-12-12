@@ -9,6 +9,7 @@ from typing import Literal
 from rapidfuzz import fuzz
 
 from core_verify.cells import apply_cell_guard
+from core_verify.currency import apply_currency_guard
 from core_verify.labels import FieldLabels, apply_label_guard
 from core_verify.models import (
     VALID_VALUE_TYPES,
@@ -808,6 +809,7 @@ def verify_extraction_with_scale_guard(
     )
     safe, label_rejected = apply_label_guard(parsed_doc, safe, labels, total_field_paths)
     amount_paths = {*scale_field_paths, *period_field_paths, *total_field_paths, *labels}
+    safe, currency_rejected = apply_currency_guard(parsed_doc, safe, amount_paths)
     safe, cell_rejected = apply_cell_guard(parsed_doc, safe, amount_paths)
     report = verify_extraction(parsed_doc, safe, locale_hint)
     return VerificationReport(
@@ -816,6 +818,7 @@ def verify_extraction_with_scale_guard(
             *scale_rejected,
             *period_rejected,
             *label_rejected,
+            *currency_rejected,
             *cell_rejected,
             *report.rejected,
         ],

@@ -23,9 +23,9 @@ from core_verify.models import (
     RejectedField,
     TableLayout,
 )
-from core_verify.period_dates import is_scale_or_unit_note
-from core_verify.periods import locate_cell, text_only_heading
-from core_verify.prose import has_digit, is_prose_citation, token_indexes
+from core_verify.period_dates import is_scale_or_unit_note, scan_dates
+from core_verify.periods import column_header_texts, locate_cell, text_only_heading
+from core_verify.prose import has_digit, is_prose_citation, sentence_parts, token_indexes
 
 _CAPTION_TOKENS = 60
 _LEAD_TOKENS = 14
@@ -36,8 +36,31 @@ _BARE_TOTAL_RE = re.compile(
 )
 _SEGMENT_WORD_RE = re.compile(r"\bsegments?\b")
 _LETTERS_RE = re.compile(r"[a-z]{3}")
-_FOOTNOTE_RE = re.compile(r"\(\s*\d{1,2}\s*\)|\[\s*\d{1,2}\s*\]|[*†‡]+")
+_FOOTNOTE_RE = re.compile(
+    r"\(\s*\d{1,2}\s*\)|\[\s*\d{1,2}\s*\]|\(\s*[a-z]\s*\)|\(\s*notes?\s*\d+[a-z]?\s*\)"
+    r"|[*†‡]+",
+    re.IGNORECASE,
+)
+_TOTAL_WORD_RE = re.compile(r"\b(?:total|consolidated)\b")
 _LABEL_NOISE_RE = re.compile(r"[\s:]+")
+_SUPERSCRIPT_RE = re.compile("[\u00b9\u00b2\u00b3\u2070-\u2079]+")
+_ELIMINATION_RE = re.compile(r"\b(?:eliminations?|inter-?segment)\b")
+_PROSE_COPULA_RE = re.compile(
+    r"(?:was|were|is|are|of|totaled|totalled|totaling|totalling|amounted to|amounting to)"
+)
+_PROSE_PERIOD_CLAUSE_RE = re.compile(r"^(?:for|during)\s+the\b.{0,60}?\b(?:ended|ending)\b")
+_PROSE_PASSIVE_RE = re.compile(r"^(?:was|were|is|are|had been|has been|have been|being)\s+\w+")
+_PROSE_SCALE_WORD_RE = re.compile(r"^(?:thousand|million|billion|trillion)s?[.,;:)]*$")
+_PROSE_CHANGE_RE = re.compile(
+    r"\b(?:increas\w*|decreas\w*|grew|grow\w*|declin\w*|rose|fell|up|down|by|change[sd]?"
+    r"|higher|lower)\b"
+)
+_PROSE_QUALIFIER_SKIP = ("total", "net", "consolidated")
+_DEFAULT_NEUTRAL_WORDS = ("the", "our", "its", "their", "a", "an", "and", "but", "while", "we")
+_DEFAULT_AFTER_DENY = (
+    r"^(?:from|per|lower|higher|less|more|greater|smaller|below|above|held|pledged|restricted"
+    r"|deferred|expected|related|attributable|in\s+excess|over\s+the\s+term)\b",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,12 +75,72 @@ class FieldLabels:
 
     row_patterns: tuple[str, ...]
     phrase_patterns: tuple[str, ...] = ()
+    # Words that, anywhere in the caption, the block heading or a column header of a cited
+    # cell, mark it as not the whole figure (pro forma, adjusted, guarantor, ...).
+    deny_patterns: tuple[str, ...] = ()
+    # Words denied in column headers only when the table has more than one value column.
+    deny_unless_sole_column: tuple[str, ...] = ()
+    # A bare "Total" row is read from its caption only when the caption matches one of these
+    # (it names the whole measure) and none of ``total_caption_deny``.
+    whole_measure_patterns: tuple[str, ...] = ()
+    total_caption_deny: tuple[str, ...] = ()
+    # Headings (whole text, lower case) that are parts of a statement and not a block of
+    # their own; any other heading above a consolidated total opens a block of something else.
+    neutral_headings: tuple[str, ...] = ()
+    # Words allowed right before the field name in running text, besides "total", "net" and
+    # "consolidated" (articles, possessives); and patterns of what may not follow the amount.
+    prose_neutral_words: tuple[str, ...] = ()
+    prose_after_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.row_patterns:
             raise ValueError("FieldLabels needs at least one row pattern")
-        for pattern in (*self.row_patterns, *self.phrase_patterns):
+        for pattern in (
+            *self.row_patterns,
+            *self.phrase_patterns,
+            *self.deny_patterns,
+            *self.deny_unless_sole_column,
+            *self.whole_measure_patterns,
+            *self.total_caption_deny,
+            *self.neutral_headings,
+            *self.prose_after_deny,
+        ):
             re.compile(pattern)
+
+    def denies(self, text: str, *, sole_column: bool = False) -> str | None:
+        """The first denied word of ``text`` (a caption, heading or column header), or None."""
+        plain = normalize_label(text)
+        patterns = (
+            self.deny_patterns
+            if sole_column
+            else (*self.deny_patterns, *self.deny_unless_sole_column)
+        )
+        for p in _compiled(tuple(patterns)):
+            found = p.search(plain)
+            if found:
+                return found.group(0)
+        return None
+
+    def caption_denied(self, text: str) -> str | None:
+        plain = normalize_label(text)
+        for p in _compiled(self.total_caption_deny):
+            found = p.search(plain)
+            if found:
+                return found.group(0)
+        return None
+
+    def names_whole_measure(self, caption: str) -> bool:
+        """Whether a caption is nothing but the name of the whole measure (or the statement of it).
+
+        Without a rule any caption that mentions the field counts."""
+        if not self.whole_measure_patterns:
+            return self.mentioned_in(caption)
+        plain = normalize_label(re.sub(r"\([^)]*\)", " ", caption))
+        return any(p.fullmatch(plain) for p in _compiled(self.whole_measure_patterns))
+
+    def neutral_heading(self, heading: str) -> bool:
+        plain = normalize_label(heading)
+        return any(p.fullmatch(plain) for p in _compiled(self.neutral_headings))
 
     def matches_row(self, label: str) -> bool:
         """Whether a table row label (as printed) is a label of the field."""
@@ -86,7 +169,8 @@ def _compiled(patterns: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
 
 def normalize_label(text: str) -> str:
     """Lower-case a row label without footnote marks, colons or repeated spaces."""
-    plain = unicodedata.normalize("NFKC", text).casefold()
+    plain = _SUPERSCRIPT_RE.sub(" ", text)
+    plain = unicodedata.normalize("NFKC", plain).casefold()
     plain = _FOOTNOTE_RE.sub(" ", plain)
     return _LABEL_NOISE_RE.sub(" ", plain).strip()
 
@@ -119,6 +203,53 @@ def caption_of(page: ParsedPage, layout: TableLayout) -> str:
     return text[ends[-1].end() :] if ends else text
 
 
+def _value_cells(row: list[str]) -> list[int]:
+    return [i for i, text in enumerate(row) if i > 0 and has_digit(text)]
+
+
+def _block_problems(
+    table: list[list[str]], row_i: int, cell_i: int, label: str, labels: FieldLabels
+) -> str | None:
+    """Why a row of a total field belongs to a block of something else, or None.
+
+    A row under a heading that is neither the measure nor a part of the statement is a row of
+    whatever the heading names; a label that is printed more than once with different values
+    is a per-block figure, unless it is explicitly a total outside any block, or follows the
+    eliminations that turn the blocks into the consolidated figure.
+    """
+    heading = heading_above(table, row_i)
+    plain = normalize_label(label)
+    explicit_total = bool(_TOTAL_WORD_RE.search(plain))
+    if heading is not None and labels.neutral_headings:
+        named = normalize_label(heading)
+        if (
+            not _TOTAL_WORD_RE.search(named)
+            and not labels.matches_row(named)
+            and not labels.neutral_heading(heading)
+        ):
+            return f"the row sits in the block {heading!r}, not the consolidated figure"
+    same = [
+        r
+        for r, row in enumerate(table)
+        if row
+        and row[0].strip()
+        and normalize_label(row[0]) == plain
+        and cell_i < len(row)
+        and has_digit(row[cell_i])
+    ]
+    if len(same) < 2:
+        return None
+    values = {" ".join(table[r][cell_i].split()) for r in same}
+    if len(values) < 2:
+        return None
+    after_eliminations = any(
+        _ELIMINATION_RE.search(normalize_label(table[r][0])) for r in range(row_i) if table[r]
+    )
+    if after_eliminations or (explicit_total and heading is None):
+        return None
+    return f"{label!r} is printed more than once with different values; this is not the total"
+
+
 def cell_label_problem(
     page: ParsedPage,
     t: int,
@@ -138,36 +269,136 @@ def cell_label_problem(
     plain = normalize_label(label)
     if total and _SEGMENT_WORD_RE.search(plain):
         return f"row {label!r} is a segment figure, not a consolidated total"
+    caption_text = caption_of(page, layouts[t])
+    heading = heading_above(table, row_i)
+    headers, n_values = column_header_texts(table, layouts[t], row_i, cell_i)
+    for where, text in (
+        ("caption", caption_text),
+        ("heading", heading or ""),
+        *(("column header", h) for h in headers),
+    ):
+        denied = labels.denies(text, sole_column=where != "column header" or n_values <= 1)
+        if denied is not None:
+            return f"the {where} says {denied!r}, so this is not the reported figure"
     if labels.matches_row(plain):
+        if total:
+            return _block_problems(table, row_i, cell_i, label, labels)
         return None
     if not _BARE_TOTAL_RE.fullmatch(plain):
         return f"row label {label!r} does not name the field"
-    heading = heading_above(table, row_i)
     if heading is not None:
         named = normalize_label(heading)
         if total and _SEGMENT_WORD_RE.search(named):
             return f"{label!r} totals segments under {heading!r}, not the consolidated figure"
         if labels.matches_row(named):
+            same_heading = [
+                r
+                for r, row in enumerate(table)
+                if row
+                and _BARE_TOTAL_RE.fullmatch(normalize_label(row[0]))
+                and (h := heading_above(table, r)) is not None
+                and normalize_label(h) == named
+            ]
+            if len(same_heading) > 1:
+                return f"{label!r} appears under {heading!r} more than once"
             return None
         return f"{label!r} sits under {heading!r}, which does not name the field"
-    caption = normalize_label(caption_of(page, layouts[t]))
+    caption = normalize_label(caption_text)
     if total and _SEGMENT_WORD_RE.search(caption):
         return f"{label!r} totals segments, not the consolidated figure"
-    if labels.phrase_patterns and labels.mentioned_in(caption):
+    bare = [
+        r
+        for r, row in enumerate(table)
+        if row and _BARE_TOTAL_RE.fullmatch(normalize_label(row[0])) and _value_cells(row)
+    ]
+    if len(bare) > 1:
+        return f"{label!r} is not the only total of its table"
+    denied = labels.caption_denied(caption_text)
+    if denied is not None:
+        return f"{label!r} is read from a caption that says {denied!r}"
+    if labels.phrase_patterns and labels.names_whole_measure(caption_text):
         return None
-    return f"{label!r} has no heading or caption that names the field"
+    return f"{label!r} has no heading or caption that names the whole field"
+
+
+def _words_before_phrase_ok(before: str, neutral: set[str]) -> bool:
+    """Whether nothing but a plain lead-in stands before the field name in a sentence."""
+    words = before.split()
+    while words and words[-1].strip(",;:") in _PROSE_QUALIFIER_SKIP:
+        words.pop()
+    if not words:
+        return True
+    last = words[-1]
+    return last[-1] in ",;:(" or has_digit(last) or last in neutral
 
 
 def prose_label_problem(page: ParsedPage, cited: list[int], labels: FieldLabels) -> str | None:
-    """Why a number in running text is not about the field, or None."""
+    """Why a number in running text is not the field it follows, or None.
+
+    The number must come straight after the name of the field (with "total", "net" or
+    "consolidated" in front of it and only a verb of being between): "Revenues were $5
+    million". A name qualified by other words, a change or comparison, or an amount that is
+    then said to be set aside or held is something else.
+    """
+    numeric = [i for i in cited if has_digit(page.tokens[i].text)]
+    if not labels.phrase_patterns:
+        return None
+    first = numeric[0]
+    before_text, _ = sentence_parts(page, first)
+    lead = " ".join(unicodedata.normalize("NFKC", before_text).casefold().split())
+    lead = lead.removesuffix("$").strip()
+    found = [m for p in _compiled(labels.phrase_patterns) for m in p.finditer(lead)]
+    if not found:
+        return "the number is not introduced by the name of the field"
+    match = max(found, key=lambda m: m.end())
+    between = lead[match.end() :].strip()
+    clause = _PROSE_PERIOD_CLAUSE_RE.match(between)
+    if clause is not None:
+        dates = [d for d in scan_dates(between) if d[0] >= clause.end()]
+        if dates:
+            between = between[dates[0][1] :].strip(" ,")
+    if not _PROSE_COPULA_RE.fullmatch(between):
+        return "the number does not follow the name of the field directly"
+    if _PROSE_CHANGE_RE.search(lead):
+        return "the sentence describes a change, not the amount"
+    neutral = {*_DEFAULT_NEUTRAL_WORDS, *(w.casefold() for w in labels.prose_neutral_words)}
+    if not _words_before_phrase_ok(lead[: match.start()].strip(), neutral):
+        return "the name of the field is qualified by other words"
+    last = max(numeric)
+    scale_i = last + 1
+    if scale_i < len(page.tokens) and _PROSE_SCALE_WORD_RE.match(
+        page.tokens[scale_i].text.casefold()
+    ):
+        last = scale_i
+    after = " ".join(t.text.casefold() for t in page.tokens[last + 1 : last + 6]).lstrip(",;: ")
+    deny = (*_DEFAULT_AFTER_DENY, *labels.prose_after_deny)
+    if between == "of" and _PROSE_PASSIVE_RE.match(after):
+        return "the amount is said to have been set aside or held, not reported"
+    if any(re.match(pattern, after) for pattern in deny):
+        return "the amount is qualified by what follows it"
+    return None
+
+
+def line_label_problem(page: ParsedPage, cited: list[int], labels: FieldLabels) -> str | None:
+    """Why a number on a page without table geometry is not on a line of the field, or None.
+
+    Such a page keeps its rows as lines of words, so the name of the field may stand a few
+    words before the number; it must still be unqualified.
+    """
     numeric = [i for i in cited if has_digit(page.tokens[i].text)]
     if not labels.phrase_patterns:
         return None
     first = numeric[0]
     lead = " ".join(token.text for token in page.tokens[max(0, first - _LEAD_TOKENS) : first])
-    if labels.mentioned_before_end(lead, _LEAD_WORDS):
-        return None
-    return "the number is not introduced by the name of the field"
+    if not labels.mentioned_before_end(lead, _LEAD_WORDS):
+        return "the number is not introduced by the name of the field"
+    plain = " ".join(unicodedata.normalize("NFKC", lead).casefold().split())
+    found = [m for p in _compiled(labels.phrase_patterns) for m in p.finditer(plain)]
+    match = max(found, key=lambda m: m.end())
+    denied = labels.denies(plain[max(0, match.start() - 40) : match.end()])
+    if denied is not None:
+        return f"the line says {denied!r}, so this is not the reported figure"
+    return None
 
 
 def citation_label_problem(
@@ -185,7 +416,7 @@ def citation_label_problem(
     if layouts is None:
         if page.tables:
             return None
-        return prose_label_problem(page, cited, labels)
+        return line_label_problem(page, cited, labels)
     located = locate_cell(page, cited)
     if located is not None:
         t, row_i, cell_i = located

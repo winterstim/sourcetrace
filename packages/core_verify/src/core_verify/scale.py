@@ -16,7 +16,11 @@ from core_verify.models import (
 )
 from core_verify.periods import locate_cell
 from core_verify.prose import is_prose_citation, prose_scale_problem, token_indexes
-from core_verify.scale_text import explicit_units_declared, find_scale_mentions
+from core_verify.scale_text import (
+    explicit_units_declared,
+    find_scale_mentions,
+    has_unclassified_scale_word,
+)
 
 _TOKEN_REACH = 2
 _NEARBY_TOKENS = 30
@@ -52,6 +56,7 @@ class CitationScope:
     cited_position: tuple[int, int] = (0, 0)
     window_text: str = ""
     count_row: bool = False
+    unclassified: bool = False
 
 
 def _declarations(page: ParsedPage, lo: int = 0, hi: int | None = None) -> list[Declaration]:
@@ -275,6 +280,7 @@ def citation_scope(
         cited_position=cited_position,
         window_text=nearby_text,
         count_row=_is_count_row(page, cited),
+        unclassified=has_unclassified_scale_word(nearby_text),
     )
     if window_declarations:
         nearby = _declarations(page, nearby_start, end)
@@ -420,6 +426,16 @@ def apply_scale_guard(
             or (candidate.scale_factor != 1 and not scale_citation_matches)
             or (candidate.scale_factor != 1 and _mixed_scales_unresolved(scope, scale_ids))
         )
+        if (
+            not unsafe
+            and candidate.scale_factor == 1
+            and scope.in_table
+            and scope.unclassified
+            and not explicit_units_declared(scope.window_text)
+        ):
+            # A scale word sits next to the table but no pattern could read it: the figures
+            # may be scaled, so they are not taken as plain units.
+            unsafe = True
         if (
             not unsafe
             and candidate.scale_factor == 1

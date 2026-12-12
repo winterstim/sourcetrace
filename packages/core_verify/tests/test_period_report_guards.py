@@ -322,10 +322,10 @@ def test_first_value_column_of_a_table_captioned_with_an_old_date_is_rejected(
     _accepts(new, "77")
 
 
-def test_headerless_table_without_any_period_keeps_the_first_column(tmp_path: Path) -> None:
+def test_table_without_any_period_header_is_unusable(tmp_path: Path) -> None:
     far = "<p>" + "Overview of the business and its markets. " * 20 + "</p>"
     doc = _parse(tmp_path, far + "<table><tr><td>Cash</td><td>77</td><td>60</td></tr></table>")
-    _accepts(doc, "77")
+    assert not _check(doc, "77")[0]
     assert not _check(doc, "60")[0]
 
 

@@ -38,6 +38,13 @@ class FieldSpec:
     # document. Handed to the verifier as data; empty means the field is not label-checked.
     row_label_patterns: tuple[str, ...] = ()
     phrase_patterns: tuple[str, ...] = ()
+    deny_patterns: tuple[str, ...] = ()
+    deny_unless_sole_column: tuple[str, ...] = ()
+    whole_measure_patterns: tuple[str, ...] = ()
+    total_caption_deny: tuple[str, ...] = ()
+    neutral_headings: tuple[str, ...] = ()
+    prose_neutral_words: tuple[str, ...] = ()
+    prose_after_deny: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.metadata_key is not None and self.value_type not in ("string", "date"):
@@ -68,7 +75,17 @@ class DocTypeSpec:
     def field_labels(self) -> dict[str, FieldLabels]:
         """Row-label rules of the fields that declare them, keyed by field path."""
         return {
-            f.field_path: FieldLabels(f.row_label_patterns, f.phrase_patterns)
+            f.field_path: FieldLabels(
+                f.row_label_patterns,
+                f.phrase_patterns,
+                deny_patterns=f.deny_patterns,
+                deny_unless_sole_column=f.deny_unless_sole_column,
+                whole_measure_patterns=f.whole_measure_patterns,
+                total_caption_deny=f.total_caption_deny,
+                neutral_headings=f.neutral_headings,
+                prose_neutral_words=f.prose_neutral_words,
+                prose_after_deny=f.prose_after_deny,
+            )
             for f in self.fields
             if f.row_label_patterns
         }

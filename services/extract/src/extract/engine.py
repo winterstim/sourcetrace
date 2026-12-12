@@ -356,8 +356,11 @@ def _verified_from_answered_batches(
     return kept, conflicts
 
 
-def _record_period(doc: DocumentInput) -> tuple[date | None, str | None]:
-    """Period end and form type of the stored record, handed to the period guard."""
+def record_period(doc: DocumentInput) -> tuple[date | None, str | None]:
+    """Period end and form type of the stored record, handed to the period guard.
+
+    Extraction and revalidation both call this, so that a stored value is judged against the
+    same period record that admitted it."""
     meta = doc.metadata
     return (None, None) if meta is None else (meta.period_of_report, meta.form_type)
 
@@ -458,7 +461,7 @@ def _extract_whole_document(
     batch_verified: list[VerifiedField] = []
     batch_rejected: list[RejectedField] = []
     pages = {page.page_num: page for page in parsed_doc.pages}
-    record_end, record_form = _record_period(doc)
+    record_end, record_form = record_period(doc)
     doc_period = document_period(parsed_doc, period_end=record_end, form_type=record_form)
     period_paths_all = _period_paths(doc_type_spec)
     provider_unavailable = False
@@ -683,7 +686,7 @@ def _extract_in_chunks(
     extra_secrets = collect_secret_values(settings)
     known_paths = frozenset(f.field_path for f in doc_type_spec.fields)
     scale_paths = frozenset(f.field_path for f in doc_type_spec.fields if f.supports_scale)
-    record_end, record_form = _record_period(doc)
+    record_end, record_form = record_period(doc)
     unresolved = list(doc_type_spec.fields)
     results: list[ChunkResult] = []
     token_input = 0
