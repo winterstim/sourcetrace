@@ -150,6 +150,22 @@ def _metadata_from_row(row: Sequence[Any]) -> DocumentMetadata | None:
     return None if found.is_empty() else found
 
 
+def fetch_restored_file_hashes(settings: ExtractSettings, doc_ids: Sequence[str]) -> dict[str, str]:
+    """Return the recorded file hash for each requested document whose file was restored."""
+    if not doc_ids:
+        return {}
+    with get_connection("extract", settings=settings) as conn:
+        rows = conn.execute(
+            """
+            SELECT doc_id, file_sha256
+            FROM ingest_docs.documents
+            WHERE doc_id = ANY(%s) AND file_sha256 IS NOT NULL
+            """,
+            (list(dict.fromkeys(doc_ids)),),
+        ).fetchall()
+    return {str(row[0]).strip(): str(row[1]).strip() for row in rows}
+
+
 def fetch_documents_by_ids(
     settings: ExtractSettings,
     doc_ids: Sequence[str],

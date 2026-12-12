@@ -1,4 +1,5 @@
 import hashlib
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -990,3 +991,40 @@ def test_unrestored_document_is_still_checked_against_doc_id(
     good.file_path.write_bytes(_RESTORED_HTML)
     with pytest.raises(DocumentIntegrityError, match="does not match doc_id"):
         _parse(clean_extract_env, good, tmp_path)
+
+
+def test_manifest_documents_pick_up_the_recorded_hash_of_a_restored_file(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    tmp_path: Path,
+) -> None:
+    from extract.runner import _resolve_documents
+
+    restored_hash = hashlib.sha256(_RESTORED_HTML).hexdigest()
+    doc = _seed_html_document(
+        clean_extract_env,
+        seed_docs,
+        original=_ORIGINAL_HTML,
+        on_disk=_RESTORED_HTML,
+        file_sha256=restored_hash,
+    )
+    manifest = tmp_path / "manifest.json"
+    entry = {
+        "doc_id": doc.doc_id,
+        "doc_type": "sec_filing",
+        "mime_type": "text/html",
+        "file_path": str(doc.file_path),
+        "byte_size": len(_RESTORED_HTML),
+        "page_count": 1,
+    }
+    manifest.write_text(
+        json.dumps({"documents": [entry]}),
+        encoding="utf-8",
+    )
+    docs, rejected = _resolve_documents(
+        clean_extract_env, manifest_path=manifest, doc_ids=[], doc_type=None, limit=None
+    )
+    assert rejected == []
+    (loaded,) = docs
+    assert loaded.file_sha256 == restored_hash
+    assert _parse(clean_extract_env, loaded, tmp_path) is not None
