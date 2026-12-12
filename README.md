@@ -6,7 +6,7 @@ A daily run also publishes the same data as an Excel workbook and a Google Sheet
 
 ## What it does
 
-The pipeline first collects sources: filings from SEC EDGAR, company records from SEC EDGAR and Companies House, and deterministic synthetic invoices. An LLM then proposes a value together with the page words it read it from, and that answer is treated as a claim, not a result. Each claim is checked against the parsed page. If it passes, the value is published with its citation, and if not, it is held back with a reason code.
+The pipeline first collects sources: filings from SEC EDGAR, company records from SEC EDGAR and Companies House, and deterministic synthetic invoices. An LLM then proposes a value together with the page words it read it from. That answer is only a claim until it is checked. Each claim is checked against the parsed page. If it passes, the value is published with its citation, and if not, it is held back with a reason code.
 
 Separately, a messy ledger is cleaned, matched against the registry and loaded. Every input row is either loaded or quarantined, and the run proves the counts add up. Finally the report step builds a static proof site, an Excel workbook and (optionally) a Google Sheet, behind publishing gates that fail the build on a leaked secret, personal data, an empty site or a broken link.
 
@@ -30,7 +30,7 @@ A uv workspace of two shared packages and seven services, backed by Postgres.
 | --- | --- |
 | `packages/platform` | Settings, Postgres access, SQL migrations, run tracking, the `platform_cli` entry point |
 | `packages/core_verify` | Document parser (PDF, OCR, HTML with deterministic page geometry), token ids and boxes, and the verification gates. No database, no LLM |
-| `services/llm-adapter` | One interface over OpenAI, Anthropic, Gemini and Meta Muse (Meta's hosted model API), with structured output, retries, rate pacing, a circuit breaker and a call log |
+| `services/llm-adapter` | One interface over OpenAI, Anthropic, Gemini and Meta Muse, with structured output, retries, rate pacing, a circuit breaker and a call log |
 | `services/ingest-docs` | Downloads EDGAR filings and generates synthetic invoices; writes documents and a manifest |
 | `services/registry-sync` | Syncs SEC EDGAR company facts and Companies House records for a watchlist |
 | `services/extract` | Selects relevant pages, chunks long documents, calls the model, verifies each claim, stores verified values and review items |
