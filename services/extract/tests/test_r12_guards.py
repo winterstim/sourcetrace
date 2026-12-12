@@ -23,7 +23,7 @@ _ROWS = [("Total revenue", "1,000", "900")]
 
 
 def test_guard_version_is_r12() -> None:
-    assert GUARD_VERSION == "2026.12.12-11"
+    assert GUARD_VERSION == "2026.12.12-12"
 
 
 # --- fiscal quarters: no guessing of the year end ----------------------------------------------
@@ -53,8 +53,23 @@ def test_a_quarter_label_with_an_unknown_year_end_is_rejected(
     assert _quarters(tmp_path, cols, end) == set()
 
 
-def test_a_year_end_said_as_years_ended_in_the_notes_is_enough(tmp_path: Path) -> None:
-    note = "<p>Notes for the years ended December 31, 2025 and 2024.</p>"
+@pytest.mark.parametrize(
+    "note",
+    [
+        "<p>Notes for the years ended December 31, 2025 and 2024.</p>",
+        "<p>Pension data for the year ended July 31, 2025 are in Note 9.</p>",
+        "<p>Data for the three years ended July 31, 2025.</p>",
+        "<p>Warrants expire in the year ending July 31 2026.</p>",
+    ],
+)
+def test_a_plain_year_ended_sentence_does_not_state_the_fiscal_year_end(
+    tmp_path: Path, note: str
+) -> None:
+    assert _quarters(tmp_path, ("Q3 FY26", "Q3 FY25"), "September 30, 2026", note=note) == set()
+
+
+def test_a_fiscal_year_ended_sentence_in_the_notes_is_enough(tmp_path: Path) -> None:
+    note = "<p>Notes for the fiscal years ended December 31, 2025 and 2024.</p>"
     got = _quarters(tmp_path, ("Q3 FY26", "Q3 FY25"), "September 30, 2026", note=note)
     assert got == {("total_revenue", "900")}
     # a calendar year end does not make a September report the second quarter of FY26
@@ -99,6 +114,12 @@ _SUB_PERIOD_TAILS = [
     "for the half",
     "for the quarter",
     "in the first quarter, excluding foreign exchange",
+    "in the fourth quarter of the year ended December 31, 2025",
+    "in the first half of the year ended December 31, 2025",
+    "in the last month of the fiscal year ended December 31, 2025",
+    "in the last week of the fiscal year ended December 31, 2025",
+    "in the same period of the year ended December 31, 2025",
+    "in the fourth quarter of fiscal year ended December 31, 2025",
 ]
 _WHOLE_PERIOD_TAILS = [
     "in the third quarter of fiscal 2025",
@@ -175,7 +196,7 @@ def test_a_code_beside_a_money_word_names_a_currency(text: str, code: str) -> No
     assert code in currencies_named(text)
 
 
-@pytest.mark.parametrize("label", ["Equity investment in Nio Inc. (NIO)", "Other revenue (MAD)"])
+@pytest.mark.parametrize("label", ["Equity investment in Nio Inc. (NIO)", "Gross margin (MAD)"])
 def test_a_label_with_a_bare_ticker_does_not_reject(tmp_path: Path, label: str) -> None:
     rows = [*_ROWS, (label, "5", "6")]
     assert ("total_revenue", "1,000") in verified(tmp_path, _same(_DATES, rows))
@@ -243,3 +264,13 @@ def test_a_stored_value_without_a_document_row_is_skipped_and_counted(
     assert (result.docs_skipped, result.docs_failed, result.docs_checked) == (1, 0, 0)
     assert (result.values_skipped, result.values_total) == (1, 1)
     assert doc.doc_id
+
+
+def test_a_bracketed_code_on_a_money_label_names_a_currency(tmp_path: Path) -> None:
+    rows = [*_ROWS, ("Other revenue (PLN)", "5", "6")]
+    assert ("total_revenue", "1,000") not in verified(tmp_path, _same(_DATES, rows))
+
+
+def test_a_ticker_on_a_money_label_after_a_company_name_does_not_reject(tmp_path: Path) -> None:
+    rows = [*_ROWS, ("Revenue from Nio Inc. (NIO)", "5", "6")]
+    assert ("total_revenue", "1,000") in verified(tmp_path, _same(_DATES, rows))

@@ -188,7 +188,7 @@ def parse_months(text: str) -> frozenset[int]:
 
 
 _FISCAL_YEAR_END_RE = re.compile(
-    rf"\b(?:fiscal\s+)?years?\s+(?:ended|ending|end(?:s)?\s+on)\s+(?:on\s+)?(?P<mon>{_MONTH})\s*\d{{1,2}}\b",
+    rf"\bfiscal\s+years?\s+(?:ended|ending|end(?:s)?\s+on)\s+(?:on\s+)?(?P<mon>{_MONTH})\s*\d{{1,2}}\b",
     re.IGNORECASE,
 )
 _DAY_TOLERANCE = 6
@@ -196,8 +196,8 @@ _DAY_TOLERANCE = 6
 
 def stated_fiscal_year_end_month(parsed_doc: ParsedDocument) -> int | None:
     """The month a document says its fiscal year ends in ("the fiscal year ended January 26,
-    2025", "years ended December 31, 2024"), or None when it names none or names two different
-    months."""
+    2025", "fiscal year ending December 31, 2024"), or None when it names none or names two
+    different months."""
     months: set[int] = set()
     for page in parsed_doc.pages:
         for found in _FISCAL_YEAR_END_RE.finditer(" ".join(page.text.split())):

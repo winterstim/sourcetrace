@@ -19,7 +19,7 @@ _Y = "for the year ended December 31, 2025"
 
 
 def test_guard_version_is_current() -> None:
-    assert GUARD_VERSION == "2026.12.12-11"
+    assert GUARD_VERSION == "2026.12.12-12"
 
 
 # --- the first clause after the amount ------------------------------------------------------

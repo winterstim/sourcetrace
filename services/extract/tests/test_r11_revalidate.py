@@ -112,18 +112,18 @@ def test_a_skipped_document_is_announced_as_a_workflow_warning() -> None:
             ),
             0,
         ),
-        # nothing was checked although values exist
-        (_summary(docs_skipped=2, values_total=4, values_skipped=4), 3),
+        # every source is gone: only the warning is raised
+        (_summary(docs_skipped=2, values_total=4, values_skipped=4), 0),
         (_summary(docs_failed=1, docs_checked=2, values_total=4, values_checked=3), 3),
     ],
 )
-def test_revalidation_exits_non_zero_when_too_little_was_rechecked(
+def test_revalidation_exits_non_zero_only_when_a_document_failed(
     summary: RevalidationSummary, code: int
 ) -> None:
     assert revalidate_exit_code(summary) == code
 
 
-def test_the_cli_prints_the_warning_to_stderr_and_exits_three_when_nothing_was_checked(
+def test_the_cli_prints_the_warning_to_stderr_and_exits_zero_when_every_source_is_gone(
     clean_extract_env: ExtractSettings,
     seed_docs: Callable[[list[DocumentInput]], None],
     monkeypatch: pytest.MonkeyPatch,
@@ -132,7 +132,7 @@ def test_the_cli_prints_the_warning_to_stderr_and_exits_three_when_nothing_was_c
     doc = _seed(clean_extract_env, seed_docs)
     doc.file_path.unlink()
     monkeypatch.setenv("DATABASE_URL", clean_extract_env.database_url.get_secret_value())
-    assert main(["revalidate", "--doc-id", doc.doc_id, "--dry-run"]) == 3
+    assert main(["revalidate", "--doc-id", doc.doc_id, "--dry-run"]) == 0
     captured = capsys.readouterr()
     assert any(line.startswith("::warning") for line in captured.err.splitlines())
     payload = json.loads(captured.out)
@@ -157,8 +157,15 @@ def test_the_daily_pipeline_restores_before_ingest_and_saves_right_after_it() ->
     assert restore["with"]["key"] == save["with"]["key"]
     assert restore["with"]["restore-keys"].strip().startswith("ingest-docs-")
     assert steps.index(restore) < names.index("Ingest documents")
-    assert steps.index(save) == names.index("Ingest documents") + 1
-    assert save["if"] == "always()"
+    assert steps.index(save) == names.index("Ingest documents") + 2
+    assert save["if"] == (
+        "always() && steps.ingest.outcome == 'success'"
+        " && steps.ingest_cache.outputs.has_docs == 'true'"
+    )
+    ingest = next(s for s in steps if s.get("name") == "Ingest documents")
+    assert ingest["id"] == "ingest"
+    check = steps[names.index("Ingest documents") + 1]
+    assert check["id"] == "ingest_cache" and check.get("if") == "always()"
 
 
 def test_a_high_skip_share_warns_and_names_it() -> None:

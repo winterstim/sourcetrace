@@ -40,14 +40,12 @@ _HIGH_SKIPPED_SHARE = 0.5
 
 
 def revalidate_exit_code(summary: RevalidationSummary) -> int:
-    """0 when stored values were rechecked, 3 when a document failed or nothing was checked.
+    """3 when a document failed, otherwise 0.
 
-    Sources that are gone are skipped; a high share of them only raises a warning, so a cache
-    that could not be restored does not block the day's run.
+    Sources that are gone are skipped, even when that is every source: the skip raises a
+    warning, so a cache that could not be restored does not block the day's run.
     """
     if summary.docs_failed > 0:
-        return EXIT_PARTIAL
-    if summary.values_total > 0 and summary.docs_checked == 0:
         return EXIT_PARTIAL
     return 0
 

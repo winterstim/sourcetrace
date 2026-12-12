@@ -410,6 +410,12 @@ _TAIL_SUB_OF_YEAR_RE = re.compile(
     r"(?:year\b|fiscal\b|financial\b|calendar\b|fy\d{2,4}|(?:19|20)\d{2}))"
     r"|(?:last|prior|previous)\s+year)\b"
 )
+# A part of a year said to belong to a year that has ended on a date ("the fourth quarter of the
+# year ended <date>") is a part, not the whole year.
+_TAIL_SUB_OF_ENDED_YEAR_RE = re.compile(
+    rf"\b{_TAIL_SUB_LEAD}{_TAIL_SUB_UNIT}\s+of\s+(?:the\s+)?(?:(?:fiscal|financial|calendar)\s+)?"
+    r"years?\s+(?:ended|ending)\b"
+)
 _TAIL_SUB_ENDED_RE = re.compile(rf"\b{_TAIL_SUB_LEAD}{_TAIL_SUB_UNIT}\s+(?:ended|ending)\b")
 _TAIL_NUMBER_RE = re.compile(r"^[$\u20ac\u00a3]?\(?\d[\d,.]*\)?%?$|^fy\d{2,4}$")
 # Words that name a part of the reporting entity, wherever they stand in the tail.
@@ -445,6 +451,8 @@ def _tail_scope_problem(rest: str) -> str | None:
         return None
     if _TAIL_WHOLE_RE.match(clause):
         return None
+    if _TAIL_SUB_OF_ENDED_YEAR_RE.search(clause):
+        return f"the amount is limited by {clause!r} after it"
     whole = _TAIL_SUB_OF_YEAR_RE.sub(" ", clause)
     if _PROSE_PERIOD_CLAUSE_RE.match(clause):
         whole = _TAIL_SUB_ENDED_RE.sub(" ", whole)

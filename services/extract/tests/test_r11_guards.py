@@ -16,7 +16,7 @@ _ROWS = [("Total revenue", "1,000", "900")]
 
 
 def test_guard_version_is_r11() -> None:
-    assert GUARD_VERSION == "2026.12.12-11"
+    assert GUARD_VERSION == "2026.12.12-12"
 
 
 # --- currency named in a caption, header or note keeps the full ISO set ------------------------
@@ -184,7 +184,7 @@ _FYE_JAN = "<p>Our Annual Report on Form 10-K for the fiscal year ended January 
 _FYE_SEP = "<p>Our fiscal year ended September 27, 2024.</p>"
 _FYE_JUN = "<p>Our fiscal year ended June 30, 2025.</p>"
 _FYE_DEC = "<p>Our fiscal year ended December 31, 2024.</p>"
-_FYE_DEC_YEARS = "<p>Notes for the years ended December 31, 2025 and 2024.</p>"
+_FYE_DEC_YEARS = "<p>Notes for the fiscal years ended December 31, 2025 and 2024.</p>"
 
 
 @pytest.mark.parametrize(
@@ -197,7 +197,7 @@ _FYE_DEC_YEARS = "<p>Notes for the years ended December 31, 2025 and 2024.</p>"
         (("Q3 FY26", "Q3 FY25"), "September 30, 2025", _FYE_JAN, set()),
         (("Q4 FY25", "Q4 FY24"), "September 30, 2025", _FYE_DEC, set()),
         (("Q3 FY27", "Q3 FY26"), "October 26, 2025", _FYE_JAN, set()),
-        # year end said as "years ended" in the notes
+        # year end said as "fiscal years ended" in the notes
         (("Q3 FY26", "Q3 FY25"), "September 30, 2026", _FYE_DEC_YEARS, {"900"}),
         # unknown year end: not guessed, goes to review
         (("Q3 FY26", "Q3 FY25"), "October 26, 2025", "", set()),

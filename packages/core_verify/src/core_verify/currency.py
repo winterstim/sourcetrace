@@ -267,9 +267,37 @@ _BRACKETED_RE = re.compile(r"[(\[]([^)\]]*)[)\]]")
 _MIN_NOTE_WORDS = 4
 
 
+_MONEY_WORD_RE = re.compile(r"\b(?:revenues?|sales|income|cash|amounts?|total)\b", re.IGNORECASE)
+_SOLE_CODE_BRACKET_RE = re.compile(r"(?P<before>[^()\[\]]*?)[(\[]\s*(?P<code>[A-Z]{3})\s*[)\]]")
+_ENTITY_SUFFIXES = frozenset(
+    ["inc", "corp", "ltd", "co", "plc", "llc", "holdings", "group", "limited", "corporation"]
+)
+
+
+def _sole_code_beside_money_word(label: str) -> set[str]:
+    """A lone bracketed code on a label that names money ("Other revenue (PLN)") is a currency,
+    unless it follows an entity name ("Nio Inc. (NIO)"), where it is a ticker."""
+    if not _MONEY_WORD_RE.search(label):
+        return set()
+    found: set[str] = set()
+    for match in _SOLE_CODE_BRACKET_RE.finditer(label):
+        code = match.group("code")
+        if code not in _ISO_CONTEXT:
+            continue
+        words = match.group("before").split()
+        last = words[-1].strip(".,") if words else ""
+        if last.casefold() in _ENTITY_SUFFIXES:
+            continue
+        if last[:1].isupper() and not _MONEY_WORD_RE.fullmatch(last) and len(words) > 1:
+            continue
+        found.add(code)
+    return found
+
+
 def _label_cell_currencies(label: str) -> set[str]:
     """Currencies a row label names in brackets or before a unit: "Revenue (EUR)"."""
     found = currencies_named(label, names=False, iso="label")
+    found |= _sole_code_beside_money_word(label)
     for inner in _BRACKETED_RE.findall(label):
         found |= currencies_named(inner, names=True, iso="none")
     return found

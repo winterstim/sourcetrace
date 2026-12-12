@@ -752,17 +752,6 @@ def _fiscal_quarter_is_current(
         or ends_in(period_end, *fiscal_quarter_end(q, y, year_end_month))
         for q, y in siblings
     )
-    candidates = [year_end_month] if year_end_month is not None else list(range(1, 13))
-    for month in candidates:
-        if not ends_in(period_end, *fiscal_quarter_end(quarter, year, month)):
-            continue
-        if all(
-            fiscal_quarter_end(q, y, month) <= (period_end.year, period_end.month)
-            or ends_in(period_end, *fiscal_quarter_end(q, y, month))
-            for q, y in siblings
-        ):
-            return True
-    return False
 
 
 def _period_problem(

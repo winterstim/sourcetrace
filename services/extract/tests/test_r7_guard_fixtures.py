@@ -557,7 +557,7 @@ def test_declared_millions_verify_only_when_cited_with_their_scale(tmp_path: Pat
 
 
 def test_guard_version_is_bumped() -> None:
-    assert GUARD_VERSION == "2026.12.12-11"
+    assert GUARD_VERSION == "2026.12.12-12"
 
 
 def test_white_text_on_a_dark_header_is_visible_and_hidden_siblings_are_not(tmp_path: Path) -> None:
