@@ -136,11 +136,24 @@ class DocumentInput(BaseModel):
     locale_hint: str | None = "en_US"
     ground_truth_path: Path | None = None
     metadata: DocumentMetadata | None = None
+    # Hash of the file on disk when it is not the original (a restored file); None means the
+    # file's SHA-256 is expected to equal doc_id.
+    file_sha256: str | None = None
 
     @field_validator("doc_id")
     @classmethod
     def _check_doc_id(cls, value: str) -> str:
         return validate_doc_id(value)
+
+    @field_validator("file_sha256")
+    @classmethod
+    def _check_file_sha256(cls, value: str | None) -> str | None:
+        return None if value is None else validate_doc_id(value)
+
+    @property
+    def expected_file_sha256(self) -> str:
+        """The hash the file's bytes must have: the recorded one, else doc_id."""
+        return self.file_sha256 or self.doc_id
 
 
 @dataclass(slots=True)

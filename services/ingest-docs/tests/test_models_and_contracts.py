@@ -285,6 +285,7 @@ def test_contract_ingest_docs_postgres_tables_and_constraints(
             ("ground_truth_path", "text", None, "YES"),
             ("first_seen_run_id", "uuid", None, "NO"),
             ("created_at", "timestamp with time zone", None, "NO"),
+            ("file_sha256", "text", None, "YES"),
         ]
 
         run_docs_cols = conn.execute(

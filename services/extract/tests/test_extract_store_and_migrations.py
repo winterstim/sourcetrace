@@ -850,3 +850,143 @@ def test_resolve_document_path_rejects_absolute_path_under_cwd_outside_roots(
     monkeypatch.chdir(cwd)
     with pytest.raises(DocumentPathError):
         resolve_document_path(str(cwd / "doc.pdf"), settings)
+
+
+def _seed_html_document(
+    settings: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    *,
+    original: bytes,
+    on_disk: bytes,
+    file_sha256: str | None,
+) -> DocumentInput:
+    doc_id = hashlib.sha256(original).hexdigest()
+    target = settings.ingest_root() / "edgar" / f"{doc_id}.html"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(on_disk)
+    seed_docs(
+        [
+            DocumentInput(
+                doc_id=doc_id,
+                doc_type="sec_filing",
+                mime_type="text/html",
+                file_path=target,
+            )
+        ]
+    )
+    if file_sha256 is not None:
+        with get_connection("ingest_docs", settings=settings) as conn:
+            conn.execute(
+                "UPDATE ingest_docs.documents SET file_sha256 = %s WHERE doc_id = %s",
+                (file_sha256, doc_id),
+            )
+            conn.commit()
+    (fetched,) = fetch_documents_by_ids(settings, [doc_id])
+    return fetched
+
+
+def _parse(settings: ExtractSettings, doc: DocumentInput, tmp_path: Path) -> object:
+    from extract.engine import parse_verified_document
+
+    return parse_verified_document(
+        doc.file_path,
+        doc.doc_id,
+        render_png_dir=tmp_path / "images",
+        cache_dir=tmp_path / "cache",
+        expected_sha256=doc.expected_file_sha256,
+    )
+
+
+_ORIGINAL_HTML = b"<html><body><p>Revenue 1,234</p><script src='/a'></script></body></html>"
+_RESTORED_HTML = b"<html><body><p>Revenue 1,234</p><script src='/b'></script></body></html>"
+
+
+def test_migration_adds_nullable_file_sha256_with_format_check(
+    clean_extract_env: ExtractSettings,
+) -> None:
+    with get_connection("ingest_docs", settings=clean_extract_env) as conn:
+        row = conn.execute(
+            "SELECT data_type, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = 'ingest_docs' AND table_name = 'documents' "
+            "AND column_name = 'file_sha256'"
+        ).fetchone()
+    assert row == ("text", "YES")
+
+
+def test_extract_accepts_restored_file_matching_recorded_hash(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    tmp_path: Path,
+) -> None:
+    restored_hash = hashlib.sha256(_RESTORED_HTML).hexdigest()
+    doc = _seed_html_document(
+        clean_extract_env,
+        seed_docs,
+        original=_ORIGINAL_HTML,
+        on_disk=_RESTORED_HTML,
+        file_sha256=restored_hash,
+    )
+    assert doc.file_sha256 == restored_hash
+    assert doc.doc_id == hashlib.sha256(_ORIGINAL_HTML).hexdigest()
+    assert _parse(clean_extract_env, doc, tmp_path) is not None
+
+
+def test_extract_rejects_file_matching_neither_doc_id_nor_recorded_hash(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    tmp_path: Path,
+) -> None:
+    from extract.errors import DocumentIntegrityError
+
+    doc = _seed_html_document(
+        clean_extract_env,
+        seed_docs,
+        original=_ORIGINAL_HTML,
+        on_disk=b"<html><body><p>Revenue 9,999</p></body></html>",
+        file_sha256=hashlib.sha256(_RESTORED_HTML).hexdigest(),
+    )
+    with pytest.raises(DocumentIntegrityError, match="does not match doc_id"):
+        _parse(clean_extract_env, doc, tmp_path)
+
+
+def test_recorded_hash_replaces_doc_id_as_the_expected_hash(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    tmp_path: Path,
+) -> None:
+    from extract.errors import DocumentIntegrityError
+
+    # The original bytes are on disk but the row says the file was restored: the recorded
+    # hash is the one that counts, so this is a mismatch.
+    doc = _seed_html_document(
+        clean_extract_env,
+        seed_docs,
+        original=_ORIGINAL_HTML,
+        on_disk=_ORIGINAL_HTML,
+        file_sha256=hashlib.sha256(_RESTORED_HTML).hexdigest(),
+    )
+    with pytest.raises(DocumentIntegrityError):
+        _parse(clean_extract_env, doc, tmp_path)
+
+
+def test_unrestored_document_is_still_checked_against_doc_id(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+    tmp_path: Path,
+) -> None:
+    from extract.errors import DocumentIntegrityError
+
+    good = _seed_html_document(
+        clean_extract_env,
+        seed_docs,
+        original=_ORIGINAL_HTML,
+        on_disk=_ORIGINAL_HTML,
+        file_sha256=None,
+    )
+    assert good.file_sha256 is None
+    assert good.expected_file_sha256 == good.doc_id
+    assert _parse(clean_extract_env, good, tmp_path) is not None
+
+    good.file_path.write_bytes(_RESTORED_HTML)
+    with pytest.raises(DocumentIntegrityError, match="does not match doc_id"):
+        _parse(clean_extract_env, good, tmp_path)
