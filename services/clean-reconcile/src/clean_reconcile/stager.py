@@ -179,6 +179,17 @@ def _parse_jsonl_rows(text: str) -> list[StagedRow]:
             continue
         try:
             obj = json.loads(raw_line)
+        except RecursionError:
+            staged.append(
+                StagedRow(
+                    source_row_num=row_num,
+                    raw_line=raw_line,
+                    parsed_ok=False,
+                    parse_error="JSONL parse error: nesting too deep",
+                    payload_json=None,
+                )
+            )
+            continue
         except json.JSONDecodeError as exc:
             staged.append(
                 StagedRow(
@@ -203,13 +214,26 @@ def _parse_jsonl_rows(text: str) -> list[StagedRow]:
             )
             continue
 
+        try:
+            payload_json = json.dumps(obj, ensure_ascii=False)
+        except RecursionError:
+            staged.append(
+                StagedRow(
+                    source_row_num=row_num,
+                    raw_line=raw_line,
+                    parsed_ok=False,
+                    parse_error="JSONL parse error: nesting too deep",
+                    payload_json=None,
+                )
+            )
+            continue
         staged.append(
             StagedRow(
                 source_row_num=row_num,
                 raw_line=raw_line,
                 parsed_ok=True,
                 parse_error=None,
-                payload_json=json.dumps(obj, ensure_ascii=False),
+                payload_json=payload_json,
             )
         )
     return staged
@@ -225,6 +249,8 @@ def _parse_json_rows(text: str, file_path: Path) -> list[StagedRow]:
             parsed = json.loads(text)
         except json.JSONDecodeError as exc:
             raise StagingError(f"Malformed JSON array input: {exc.msg}") from exc
+        except RecursionError as exc:
+            raise StagingError("JSON array input is nested too deeply") from exc
         if not isinstance(parsed, list):
             raise StagingError(f"Expected JSON array, got {type(parsed).__name__}")
         if not parsed:
@@ -232,7 +258,19 @@ def _parse_json_rows(text: str, file_path: Path) -> list[StagedRow]:
 
         staged: list[StagedRow] = []
         for row_num, element in enumerate(parsed, start=1):
-            raw_line = json.dumps(element, ensure_ascii=False)
+            try:
+                raw_line = json.dumps(element, ensure_ascii=False)
+            except RecursionError:
+                staged.append(
+                    StagedRow(
+                        source_row_num=row_num,
+                        raw_line="",
+                        parsed_ok=False,
+                        parse_error="JSON element nesting too deep",
+                        payload_json=None,
+                    )
+                )
+                continue
             if not isinstance(element, dict):
                 staged.append(
                     StagedRow(

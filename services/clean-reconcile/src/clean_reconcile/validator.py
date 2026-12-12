@@ -422,6 +422,33 @@ class _ParsedRow:
     source_pointer: str | None
 
 
+def _find_unstorable_value(payload: object) -> str | None:
+    """Return a short description of the first NaN/Infinity float or NUL character, if any.
+
+    Iterative so deeply nested payloads cannot trigger RecursionError.
+    """
+    stack: list[object] = [payload]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            return f"non-finite number ({item!r})"
+        if isinstance(item, str):
+            if "\x00" in item:
+                return "NUL character in string value"
+        elif isinstance(item, dict):
+            for key, value in item.items():
+                if isinstance(key, str) and "\x00" in key:
+                    return "NUL character in field name"
+                stack.append(value)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return None
+
+
+def _printable_raw_line(raw_line: str) -> str:
+    return raw_line.replace("\x00", "\\u0000")
+
+
 def validate_staged_rows(
     duck_conn: duckdb.DuckDBPyConnection,
     *,
@@ -447,7 +474,7 @@ def validate_staged_rows(
 
     for row in staged_df.itertuples(index=False):
         row_num = int(row.source_row_num)
-        raw_line = "" if pd.isna(row.raw_line) else str(row.raw_line)
+        raw_line = "" if pd.isna(row.raw_line) else _printable_raw_line(str(row.raw_line))
         if not bool(row.parsed_ok):
             parse_err = "Row parse failed" if pd.isna(row.parse_error) else str(row.parse_error)
             quarantined.append(
@@ -471,7 +498,29 @@ def validate_staged_rows(
             )
             continue
 
-        payload_raw = json.loads(str(row.payload_json))
+        try:
+            payload_raw = json.loads(str(row.payload_json))
+        except (ValueError, RecursionError):
+            quarantined.append(
+                QuarantinedRow(
+                    source_row_num=row_num,
+                    reason_code="PARSE_ERROR",
+                    reason_detail="Row payload could not be decoded (malformed or too deep)",
+                    raw_payload={"raw_line": raw_line},
+                )
+            )
+            continue
+        bad_value = _find_unstorable_value(payload_raw)
+        if bad_value is not None:
+            quarantined.append(
+                QuarantinedRow(
+                    source_row_num=row_num,
+                    reason_code="PARSE_ERROR",
+                    reason_detail=f"Row contains an unstorable value: {bad_value}",
+                    raw_payload={"raw_line": raw_line},
+                )
+            )
+            continue
         if not isinstance(payload_raw, dict):
             quarantined.append(
                 QuarantinedRow(
