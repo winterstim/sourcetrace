@@ -265,8 +265,13 @@ def parse_verified_document(
     render_png_dir: Path,
     cache_dir: Path,
     html_page_max_chars: int = DEFAULT_HTML_PAGE_MAX_CHARS,
+    expected_sha256: str | None = None,
 ) -> ParsedDocument:
-    """Hash and parse the same private snapshot of a document."""
+    """Hash and parse the same private snapshot of a document.
+
+    The snapshot must hash to ``expected_sha256`` (the recorded hash of a restored file), or to
+    ``doc_id`` when none is given.
+    """
     with tempfile.TemporaryDirectory(prefix="extract_document_") as tmp_dir:
         snapshot = Path(tmp_dir) / ("document" + file_path.suffix)
         digest = hashlib.sha256()
@@ -300,7 +305,7 @@ def parse_verified_document(
                     raise DocumentParseError("Document exceeds byte limit")
                 digest.update(block)
                 target.write(block)
-        if digest.hexdigest() != doc_id:
+        if digest.hexdigest() != (expected_sha256 or doc_id):
             raise DocumentIntegrityError("Document content does not match doc_id")
         parsed_doc = parse_document(
             snapshot,
@@ -884,6 +889,7 @@ def extract_document(
         render_png_dir=settings.artifacts_pages_dir(),
         cache_dir=settings.pages_cache_dir(),
         html_page_max_chars=settings.extract_html_page_max_chars,
+        expected_sha256=doc.expected_file_sha256,
     )
     page_records = _build_page_records(parsed_doc, settings.data_dir)
     ocr_pages = sum(1 for page in parsed_doc.pages if page.ocr_used)

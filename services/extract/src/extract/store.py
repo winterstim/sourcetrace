@@ -168,7 +168,7 @@ def fetch_documents_by_ids(
         rows = conn.execute(
             """
             SELECT doc_id, doc_type, mime_type, file_path, locale_hint, ground_truth_path,
-                   cik, accession_number, form_type, filing_date
+                   cik, accession_number, form_type, filing_date, file_sha256
             FROM ingest_docs.documents
             WHERE doc_id = ANY(%s)
             """,
@@ -192,6 +192,7 @@ def fetch_documents_by_ids(
                     resolve_document_path(raw_truth_path, settings) if raw_truth_path else None
                 ),
                 metadata=_metadata_from_row(row[6:10]),
+                file_sha256=str(row[10]).strip() if row[10] is not None else None,
             )
         except DocumentPathError as exc:
             if rejected is None:

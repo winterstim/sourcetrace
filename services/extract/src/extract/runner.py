@@ -214,6 +214,7 @@ def _render_pages_only(doc: DocumentInput, settings: ExtractSettings) -> None:
         render_png_dir=settings.artifacts_pages_dir(),
         cache_dir=settings.pages_cache_dir(),
         html_page_max_chars=settings.extract_html_page_max_chars,
+        expected_sha256=doc.expected_file_sha256,
     )
 
 
@@ -606,6 +607,7 @@ def revalidate_verified(
                 render_png_dir=resolved.artifacts_pages_dir(),
                 cache_dir=resolved.pages_cache_dir(),
                 html_page_max_chars=resolved.extract_html_page_max_chars,
+                expected_sha256=document.expected_file_sha256,
             )
             stale = {
                 v.extraction_id: detail

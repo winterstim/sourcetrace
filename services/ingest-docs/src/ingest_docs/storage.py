@@ -62,6 +62,7 @@ def strip_bot_script(data: bytes) -> tuple[bytes, bool]:
 
 
 def _restore_changed_document(
+    conn: psycopg.Connection[Any],
     ingest_root: Path,
     item: SourceItem,
     existing: StoredDocumentRecord,
@@ -69,8 +70,9 @@ def _restore_changed_document(
 ) -> bool:
     """Restore a missing stored file from refetched bytes that differ only by the bot script.
 
-    The file is written to the stored path under the stored doc_id, without a hash check,
-    and only when the fetched bytes look like the same filing as the stored row.
+    The file is written to the stored path under the stored doc_id, and only when the fetched
+    bytes look like the same filing as the stored row. The hash of the bytes actually written is
+    recorded in documents.file_sha256 so readers can still check the file against a known hash.
     """
     if item.mime_type != "text/html" or existing.mime_type != "text/html":
         return False
@@ -88,7 +90,14 @@ def _restore_changed_document(
             byte_size_fetched=len(item.raw_bytes),
         )
         return False
-    atomic_write_bytes(target, item.raw_bytes)
+    # Record the hash first: if the write fails the transaction is not committed, and a file
+    # is never left on disk without its recorded hash.
+    written_sha256 = compute_sha256(item.raw_bytes)
+    conn.execute(
+        "UPDATE ingest_docs.documents SET file_sha256 = %s WHERE doc_id = %s",
+        (written_sha256, existing.doc_id),
+    )
+    atomic_write_bytes(target, item.raw_bytes, expected_sha256=written_sha256)
     logger.warning(
         "ingest_restored_with_changed_bytes",
         doc_id=existing.doc_id,
@@ -344,9 +353,15 @@ def store_and_persist_document(
             if existing.doc_id == doc_id:
                 # The data directory is not persisted between runners; restore missing files.
                 write_document_artifacts(ingest_root, item, doc_id)
+                # The file on disk is the original again, so it is checked against doc_id.
+                conn.execute(
+                    "UPDATE ingest_docs.documents SET file_sha256 = NULL "
+                    "WHERE doc_id = %s AND file_sha256 IS NOT NULL",
+                    (doc_id,),
+                )
             else:
                 # SEC serves different bytes on every fetch, so the hash rarely matches.
-                _restore_changed_document(ingest_root, item, existing, doc_id)
+                _restore_changed_document(conn, ingest_root, item, existing, doc_id)
             _record_run_document(
                 conn,
                 run_id=run_id,

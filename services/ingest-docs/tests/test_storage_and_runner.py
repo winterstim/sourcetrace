@@ -1067,3 +1067,73 @@ def test_restore_never_escapes_ingest_root(
     with pytest.raises(ValueError, match="escapes ingest_root"):
         _store(clean_ingest_env, _filing_item("/other/path"), _new_run(clean_ingest_env), root)
     assert not (root / escaped).resolve().exists()
+
+
+def _file_sha256_of(settings: IngestDocsSettings, doc_id: str) -> str | None:
+    with get_connection("ingest_docs", settings=settings) as conn:
+        row = conn.execute(
+            "SELECT file_sha256 FROM ingest_docs.documents WHERE doc_id = %s", (doc_id,)
+        ).fetchone()
+    assert row is not None
+    return None if row[0] is None else str(row[0])
+
+
+def test_restore_records_hash_of_the_bytes_written(clean_ingest_env: IngestDocsSettings) -> None:
+    from structlog.testing import capture_logs
+
+    root = clean_ingest_env.ingest_root()
+    first = _store(clean_ingest_env, _filing_item("/aaaa/bbbb"), _new_run(clean_ingest_env), root)
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) is None
+    stored_path = root / first.file_path
+    stored_path.unlink()
+
+    second_item = _filing_item("/Zz9_-/Qq/xyz")
+    with capture_logs():
+        _store(clean_ingest_env, second_item, _new_run(clean_ingest_env), root)
+
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) == compute_sha256(
+        stored_path.read_bytes()
+    )
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) == compute_sha256(second_item.raw_bytes)
+
+    # A later run that finds the file present changes nothing.
+    recorded = _file_sha256_of(clean_ingest_env, first.doc_id)
+    _store(clean_ingest_env, _filing_item("/third/one"), _new_run(clean_ingest_env), root)
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) == recorded
+    assert stored_path.read_bytes() == second_item.raw_bytes
+
+
+def test_original_bytes_written_back_clear_the_recorded_hash(
+    clean_ingest_env: IngestDocsSettings,
+) -> None:
+    from structlog.testing import capture_logs
+
+    root = clean_ingest_env.ingest_root()
+    original = _filing_item("/aaaa/bbbb")
+    first = _store(clean_ingest_env, original, _new_run(clean_ingest_env), root)
+    stored_path = root / first.file_path
+    stored_path.unlink()
+    with capture_logs():
+        _store(clean_ingest_env, _filing_item("/Zz9_-/Qq/xyz"), _new_run(clean_ingest_env), root)
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) is not None
+
+    stored_path.unlink()
+    _store(clean_ingest_env, original, _new_run(clean_ingest_env), root)
+
+    assert stored_path.read_bytes() == original.raw_bytes
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) is None
+
+
+def test_skipped_restore_leaves_hash_unset(clean_ingest_env: IngestDocsSettings) -> None:
+    from structlog.testing import capture_logs
+
+    root = clean_ingest_env.ingest_root()
+    first = _store(clean_ingest_env, _filing_item("/aaaa/bbbb"), _new_run(clean_ingest_env), root)
+    (root / first.file_path).unlink()
+    changed = _filing_item("/other/path")
+    changed = changed.model_copy(
+        update={"raw_bytes": b"<html><body>different filing</body></html>"}
+    )
+    with capture_logs():
+        _store(clean_ingest_env, changed, _new_run(clean_ingest_env), root)
+    assert _file_sha256_of(clean_ingest_env, first.doc_id) is None
