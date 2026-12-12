@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from report.config import ReportSettings
 from report.facts import anchor_ids, is_cited
 from report.images import bbox_to_rect, convert_page_to_webp, page_asset_name, validate_bbox
+from report.labels import document_title
 from report.models import (
     Fact,
     ReconBatchOut,
@@ -36,23 +37,37 @@ class SiteData:
     metrics: SiteMetrics | None = None
     benchmark: list[SiteBenchmarkRow] = field(default_factory=list)
     missing_pages: list[tuple[str, int]] = field(default_factory=list)
+    # The full-size page rasters the published WebPs were made from, for sharper crops.
+    page_sources: dict[tuple[str, int], Path] = field(default_factory=dict)
 
 
 def compute_metrics(data: ReportData) -> SiteMetrics:
     """Headline numbers shared by the site, the build metrics and the gates."""
     cited = sum(1 for fact in data.facts if is_cited(fact))
-    total = len(data.facts)
+    exact = sum(1 for fact in data.facts if is_cited(fact) and fact.bbox_precision == "token")
+    total = sum(1 for fact in data.facts if not fact.from_metadata)
     checked = [row for row in data.recon if row.status == "completed"]
     conserved = sum(
         1
         for row in checked
         if row.conservation_verified and row.source_rows == row.loaded_rows + row.quarantined_rows
     )
+    extractions = {fact.extraction_id for fact in data.facts}
+    # Values from registry metadata are not judged by the document rules, so they are counted
+    # apart and never as "verified under the current rules".
+    documents = {fact.extraction_id for fact in data.facts if not fact.from_metadata}
+    current = {fact.extraction_id for fact in data.facts if fact.rechecked} & documents
     return SiteMetrics(
-        verified_values=len({fact.extraction_id for fact in data.facts}),
+        verified_values=len(extractions),
+        rechecked_values=len(current),
+        not_rechecked_values=len(documents - current),
         documents=len({fact.doc_id for fact in data.facts}),
         citations=cited,
+        metadata_values=sum(1 for fact in data.facts if fact.from_metadata),
         bbox_coverage=1.0 if total == 0 else round(cited / total, 6),
+        exact_highlights=exact,
+        line_highlights=cited - exact,
+        exact_highlight_rate=1.0 if total == 0 else round(exact / total, 6),
         reconciliation_batches=len(checked),
         reconciliation_conserved=conserved,
         reconciliation_pass_rate=1.0 if not checked else round(conserved / len(checked), 6),
@@ -113,10 +128,15 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
     ids = anchor_ids(data.facts)
     pages: dict[tuple[str, int], SitePage] = {}
     doc_types: dict[str, str] = {}
+    doc_facts: dict[str, list[Fact]] = {}
+    doc_forms: dict[str, str] = {}
     doc_value_ids: dict[str, list[str]] = {}
 
     for fact, value_id in zip(data.facts, ids, strict=True):
         doc_types[fact.doc_id] = fact.doc_type
+        if fact.form_type:
+            doc_forms[fact.doc_id] = fact.form_type
+        doc_facts.setdefault(fact.doc_id, []).append(fact)
         doc_value_ids.setdefault(fact.doc_id, []).append(value_id)
         result.values.append(
             SiteValue(
@@ -128,6 +148,9 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
                 currency=fact.currency,
                 page_num=fact.page_num,
                 citation_id=fact.citation_id,
+                provenance=fact.provenance,
+                provenance_detail=fact.provenance_detail,
+                rechecked=fact.rechecked,
             )
         )
         if not is_cited(fact):
@@ -146,6 +169,7 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
                 rect=SiteRect(x=x, y=y, width=width, height=height),
                 match_method=fact.match_method,
                 match_score=fact.match_score,
+                precision=fact.bbox_precision,
             )
         )
         key = (fact.doc_id, fact.page_num)
@@ -155,6 +179,7 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
         if source is None:
             result.missing_pages.append(key)
             continue
+        result.page_sources[key] = source
         name = page_asset_name(fact.doc_id, fact.page_num)
         page_w, page_h = convert_page_to_webp(source, site_dir / PAGES_SUBDIR / name)
         pages[key] = SitePage(
@@ -166,6 +191,9 @@ def build_site_data(data: ReportData, settings: ReportSettings, site_dir: Path) 
             SiteDocument(
                 doc_id=doc_id,
                 doc_type=doc_types[doc_id],
+                title=document_title(
+                    doc_types[doc_id], doc_id, doc_facts[doc_id], form_type=doc_forms.get(doc_id)
+                ),
                 pages=[pages[key] for key in sorted(pages) if key[0] == doc_id],
                 value_ids=doc_value_ids[doc_id],
             )

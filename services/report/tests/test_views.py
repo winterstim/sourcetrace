@@ -81,6 +81,29 @@ def test_review_summary_counts_only_and_never_leaks_payloads(conn, seed: Seeder)
     assert "Private Person" not in flat and "raw-proposed" not in flat
 
 
+def test_review_summary_tells_period_and_segment_rejections_from_value_mismatches(
+    conn, seed: Seeder
+) -> None:
+    doc = seed.document("a")
+    seed.review(doc, "f.a", "VALUE_MISMATCH", "Period mismatch: cited column is 2024")
+    seed.review(doc, "f.b", "VALUE_MISMATCH", "Segment mismatch: cited column is a segment")
+    seed.review(doc, "f.c", "VALUE_MISMATCH", "Label mismatch: row label does not name the field")
+    seed.review(doc, "f.d", "VALUE_MISMATCH", "Numeric value 5 does not match cited tokens '6'")
+    seed.review(doc, "f.e", "VALUE_MISMATCH", "Period mismatch: cited column is 2023")
+    seed.review(doc, "f.g", "VALUE_MISMATCH", "Scope mismatch: the amount is limited by 'in asia'")
+    rows = conn.execute(
+        "SELECT source_service, reason_code, item_count FROM report.v_review_queue_summary "
+        "ORDER BY 1, 2"
+    ).fetchall()
+    assert rows == [
+        ("extract", "LABEL_MISMATCH", 1),
+        ("extract", "PERIOD_MISMATCH", 2),
+        ("extract", "SCOPE_MISMATCH", 1),
+        ("extract", "SEGMENT_MISMATCH", 1),
+        ("extract", "VALUE_MISMATCH", 1),
+    ]
+
+
 def test_bench_comparison_aggregates_per_run(conn, seed: Seeder) -> None:
     seed.bench_run("claude", (1.0, 0.5))
     data = load_report_data(conn)

@@ -14,7 +14,7 @@ from sourcetrace_platform.migrations import (
 )
 
 
-def test_test_database_url_is_isolated(test_database_url: str) -> None:
+def test_database_url_is_isolated_for_tests(test_database_url: str) -> None:
     db_name = urlsplit(test_database_url).path.lstrip("/")
     assert db_name.endswith("_test")
     assert db_name not in {"", "postgres", "template0", "template1", "sourcetrace_platform"}

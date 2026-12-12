@@ -1,5 +1,9 @@
 import base64
 import copy
+import dataclasses
+import json
+import re
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
@@ -28,8 +32,12 @@ from llm_adapter.models import (
     ProviderHTTPError,
     ProviderRefusalError,
     ProviderTimeoutError,
+    ProviderUnavailableError,
     RateLimitError,
+    TruncatedOutputError,
 )
+from llm_adapter.pacing import limiter_for, retry_hint_from_details, retry_hint_from_text
+from llm_adapter.structured import resolve_structured_mode, with_json_instruction
 from sourcetrace_platform.config import collect_secret_values
 from sourcetrace_platform.http import parse_retry_after
 from sourcetrace_platform.logging import redact_secrets
@@ -49,9 +57,47 @@ _GOOGLE_REFUSAL_FINISH_REASONS = frozenset(
         "IMAGE_PROHIBITED_CONTENT",
     }
 )
+_DAILY_QUOTA_RE = re.compile(r"per[_ ]?day|insufficient_quota", re.I)
+_MUSE_FORMAT_MEMORY: dict[tuple[str, str], int] = {}
+_MUSE_FORMAT_LOCK = threading.Lock()
 _RETRYABLE_HTTP_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504, 529})
 
 _logger = structlog.get_logger("llm_adapter.drivers")
+
+
+def reset_muse_format_memory() -> None:
+    """Forget which Muse response format worked per (base_url, model)."""
+    with _MUSE_FORMAT_LOCK:
+        _MUSE_FORMAT_MEMORY.clear()
+
+
+def _is_daily_quota_exhausted(text: str, details: object = None) -> bool:
+    """True when a 429 body names a per-day quota (Gemini quotaId ...PerDay...), which a
+    retry within the day cannot fix."""
+    if _DAILY_QUOTA_RE.search(text):
+        return True
+    if details:
+        try:
+            return _DAILY_QUOTA_RE.search(json.dumps(details, default=str)) is not None
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _names_response_format(exc: Exception) -> bool:
+    return "response_format" in str(exc).lower()
+
+
+def _acquire_extra_slot_sync(request: LLMRequest[Any], settings: LLMAdapterSettings) -> None:
+    limiter = limiter_for(request.provider, request.model, settings.requests_per_minute)
+    if limiter is not None:
+        limiter.acquire()
+
+
+async def _acquire_extra_slot_async(request: LLMRequest[Any], settings: LLMAdapterSettings) -> None:
+    limiter = limiter_for(request.provider, request.model, settings.requests_per_minute)
+    if limiter is not None:
+        await limiter.aacquire()
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +111,7 @@ class RawProviderResult:
     cached_input_tokens: int
     total_tokens: int
     model: str
+    json_fallback: bool = False
 
 
 def collect_scrub_secrets(settings: LLMAdapterSettings) -> tuple[str, ...]:
@@ -358,15 +405,41 @@ def _build_chat_messages(messages: list[Message]) -> list[ChatCompletionMessageP
 def _build_muse_chat_kwargs(
     request: LLMRequest[Any],
     model: str,
-    response_format: dict[str, Any],
+    response_format: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    return {
+    kwargs: dict[str, Any] = {
         "model": model,
         "messages": _build_chat_messages(request.messages),
-        "response_format": response_format,
         "temperature": request.temperature,
         "max_tokens": request.max_tokens,
     }
+    if response_format is not None:
+        kwargs["response_format"] = response_format
+    return kwargs
+
+
+def _muse_response_formats(
+    request: LLMRequest[Any],
+    model: str,
+    settings: LLMAdapterSettings,
+) -> list[dict[str, Any] | None]:
+    """Return response formats to try in order.
+
+    Native mode asks for a strict json_schema first and falls back to json_object. Prompted
+    JSON mode never sends a schema constraint: the schema travels in the prompt instead.
+    """
+    if resolve_structured_mode(request.provider, model, settings) == "json_prompt":
+        return [{"type": "json_object"}, None]
+    flat_schema = prepare_muse_json_schema(request.response_schema)
+    primary_fmt: dict[str, Any] = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": request.response_schema.__name__,
+            "strict": True,
+            "schema": flat_schema,
+        },
+    }
+    return [primary_fmt, {"type": "json_object"}]
 
 
 def _build_anthropic_kwargs(request: LLMRequest[Any]) -> dict[str, Any]:
@@ -411,6 +484,7 @@ def _build_anthropic_kwargs(request: LLMRequest[Any]) -> dict[str, Any]:
 
 def _build_google_request_args(
     request: LLMRequest[Any],
+    thinking_budget: int | None = None,
 ) -> tuple[list[genai_types.Content], genai_types.GenerateContentConfig]:
     system_parts: list[str] = []
     contents: list[genai_types.Content] = []
@@ -436,6 +510,11 @@ def _build_google_request_args(
         max_output_tokens=request.max_tokens,
         response_mime_type="application/json",
         response_json_schema=request.response_schema.model_json_schema(),
+        thinking_config=(
+            genai_types.ThinkingConfig(thinking_budget=thinking_budget)
+            if thinking_budget is not None
+            else None
+        ),
     )
     return contents, config
 
@@ -473,6 +552,19 @@ def _extract_openai_responses_result(
     ):
         raise ProviderRefusalError(
             "content_filter",
+            provider_request_id=response.id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+
+    if (
+        response.status == "incomplete"
+        and response.incomplete_details is not None
+        and response.incomplete_details.reason == "max_output_tokens"
+    ):
+        raise TruncatedOutputError(
+            "Model output was cut off at the max output token limit",
+            raw_text=response.output_text or "",
             provider_request_id=response.id,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
@@ -528,6 +620,15 @@ def _extract_chat_completion_result(
             output_tokens=output_tokens,
         )
 
+    if choice.finish_reason == "length":
+        raise TruncatedOutputError(
+            "Model output was cut off at the max output token limit",
+            raw_text=choice.message.content or "",
+            provider_request_id=completion.id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+
     return RawProviderResult(
         raw_text=choice.message.content or "",
         provider_request_id=completion.id,
@@ -556,6 +657,15 @@ def _extract_anthropic_result(
         reason = scrub_text(raw_text.strip() or "refusal", settings)
         raise ProviderRefusalError(
             reason,
+            provider_request_id=message.id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+
+    if message.stop_reason == "max_tokens":
+        raise TruncatedOutputError(
+            "Model output was cut off at the max output token limit",
+            raw_text=raw_text,
             provider_request_id=message.id,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
@@ -603,6 +713,14 @@ def _extract_google_result(
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
             )
+        if finish_reason and finish_reason.name == "MAX_TOKENS":
+            raise TruncatedOutputError(
+                "Model output was cut off at the max output token limit",
+                raw_text=response.text or "",
+                provider_request_id=request_id,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
 
     return RawProviderResult(
         raw_text=response.text or "",
@@ -630,8 +748,14 @@ def _raise_mapped_sdk_error(
     if isinstance(exc, connection_cls):
         raise ProviderHTTPError(scrubbed, status_code=503, retryable=True) from None
     if isinstance(exc, rate_limit_cls):
+        if _is_daily_quota_exhausted(scrubbed):
+            raise ProviderUnavailableError(
+                f"Provider quota exhausted for the day: {scrubbed}"
+            ) from None
         resp = getattr(exc, "response", None)
         retry_after = parse_retry_after(resp.headers.get("Retry-After")) if resp else None
+        if retry_after is None:
+            retry_after = retry_hint_from_text(scrubbed)
         raise RateLimitError(
             scrubbed,
             retry_after_s=retry_after,
@@ -686,8 +810,16 @@ def _raise_mapped_google_error(exc: Exception, settings: LLMAdapterSettings) -> 
     if isinstance(exc, genai_errors.APIError):
         headers = getattr(exc.response, "headers", None)
         retry_after = parse_retry_after(headers.get("Retry-After")) if headers is not None else None
+        if retry_after is None:
+            retry_after = retry_hint_from_details(getattr(exc, "details", None))
+        if retry_after is None:
+            retry_after = retry_hint_from_text(scrubbed)
         status_code = exc.code or 500
         if status_code == 429:
+            if _is_daily_quota_exhausted(scrubbed, getattr(exc, "details", None)):
+                raise ProviderUnavailableError(
+                    f"Provider quota exhausted for the day: {scrubbed}"
+                ) from None
             raise RateLimitError(scrubbed, retry_after_s=retry_after) from None
         retryable = status_code in _RETRYABLE_HTTP_STATUS_CODES or status_code >= 500
         raise ProviderHTTPError(
@@ -781,15 +913,12 @@ def _call_meta_muse_sync(
     http_client: httpx.Client | None,
 ) -> RawProviderResult:
     model = _resolve_muse_model(request, settings)
-    flat_schema = prepare_muse_json_schema(request.response_schema)
-    primary_fmt: dict[str, Any] = {
-        "type": "json_schema",
-        "json_schema": {
-            "name": request.response_schema.__name__,
-            "strict": True,
-            "schema": flat_schema,
-        },
-    }
+    formats = _muse_response_formats(request, model, settings)
+    fallback_request = (
+        request
+        if resolve_structured_mode(request.provider, model, settings) == "json_prompt"
+        else with_json_instruction(request)
+    )
     raw_http, owned = _acquire_sync_http_client(http_client, request.timeout_s)
     client = openai.OpenAI(
         api_key=api_key,
@@ -798,23 +927,39 @@ def _call_meta_muse_sync(
         max_retries=0,
         http_client=_wrap_sync_http_client(raw_http, settings),
     )
+    memory_key = (settings.muse_base_url, model)
+    with _MUSE_FORMAT_LOCK:
+        start = min(_MUSE_FORMAT_MEMORY.get(memory_key, 0), len(formats) - 1)
     try:
-        try:
-            completion = client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, primary_fmt)
-            )
-        except openai.BadRequestError:
-            _logger.warning("meta_muse_json_schema_fallback", model=model)
-            completion = client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, {"type": "json_object"})
-            )
+        for position in range(start, len(formats)):
+            response_format = formats[position]
+            if position > start:
+                # The caller already took a slot for the first request only.
+                _acquire_extra_slot_sync(request, settings)
+            try:
+                completion = client.chat.completions.create(
+                    **_build_muse_chat_kwargs(
+                        request if position == 0 else fallback_request, model, response_format
+                    )
+                )
+            except openai.BadRequestError as exc:
+                if position == len(formats) - 1 or not _names_response_format(exc):
+                    raise
+                _logger.warning("meta_muse_json_schema_fallback", model=model)
+                continue
+            with _MUSE_FORMAT_LOCK:
+                _MUSE_FORMAT_MEMORY[memory_key] = position
+            break
     except openai.OpenAIError as exc:
         _raise_mapped_openai_error(exc, settings)
     finally:
         client.close()
         if owned:
             raw_http.close()
-    return _extract_chat_completion_result(completion, model, settings)
+    return dataclasses.replace(
+        _extract_chat_completion_result(completion, model, settings),
+        json_fallback=position > 0,
+    )
 
 
 async def _call_meta_muse_async(
@@ -824,15 +969,12 @@ async def _call_meta_muse_async(
     http_client: httpx.AsyncClient | None,
 ) -> RawProviderResult:
     model = _resolve_muse_model(request, settings)
-    flat_schema = prepare_muse_json_schema(request.response_schema)
-    primary_fmt: dict[str, Any] = {
-        "type": "json_schema",
-        "json_schema": {
-            "name": request.response_schema.__name__,
-            "strict": True,
-            "schema": flat_schema,
-        },
-    }
+    formats = _muse_response_formats(request, model, settings)
+    fallback_request = (
+        request
+        if resolve_structured_mode(request.provider, model, settings) == "json_prompt"
+        else with_json_instruction(request)
+    )
     raw_http, owned = _acquire_async_http_client(http_client, request.timeout_s)
     client = openai.AsyncOpenAI(
         api_key=api_key,
@@ -841,23 +983,39 @@ async def _call_meta_muse_async(
         max_retries=0,
         http_client=_wrap_async_http_client(raw_http, settings),
     )
+    memory_key = (settings.muse_base_url, model)
+    with _MUSE_FORMAT_LOCK:
+        start = min(_MUSE_FORMAT_MEMORY.get(memory_key, 0), len(formats) - 1)
     try:
-        try:
-            completion = await client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, primary_fmt)
-            )
-        except openai.BadRequestError:
-            _logger.warning("meta_muse_json_schema_fallback", model=model)
-            completion = await client.chat.completions.create(
-                **_build_muse_chat_kwargs(request, model, {"type": "json_object"})
-            )
+        for position in range(start, len(formats)):
+            response_format = formats[position]
+            if position > start:
+                # The caller already took a slot for the first request only.
+                await _acquire_extra_slot_async(request, settings)
+            try:
+                completion = await client.chat.completions.create(
+                    **_build_muse_chat_kwargs(
+                        request if position == 0 else fallback_request, model, response_format
+                    )
+                )
+            except openai.BadRequestError as exc:
+                if position == len(formats) - 1 or not _names_response_format(exc):
+                    raise
+                _logger.warning("meta_muse_json_schema_fallback", model=model)
+                continue
+            with _MUSE_FORMAT_LOCK:
+                _MUSE_FORMAT_MEMORY[memory_key] = position
+            break
     except openai.OpenAIError as exc:
         _raise_mapped_openai_error(exc, settings)
     finally:
         await client.close()
         if owned:
             await raw_http.aclose()
-    return _extract_chat_completion_result(completion, model, settings)
+    return dataclasses.replace(
+        _extract_chat_completion_result(completion, model, settings),
+        json_fallback=position > 0,
+    )
 
 
 def _call_anthropic_sync(
@@ -916,7 +1074,7 @@ def _call_google_sync(
     settings: LLMAdapterSettings,
     http_client: httpx.Client | None,
 ) -> RawProviderResult:
-    contents, config = _build_google_request_args(request)
+    contents, config = _build_google_request_args(request, settings.gemini_thinking_budget)
     raw_http, owned = _acquire_sync_http_client(http_client, request.timeout_s)
     http_options = genai_types.HttpOptions(
         timeout=max(1, int(request.timeout_s * 1000)),
@@ -945,7 +1103,7 @@ async def _call_google_async(
     settings: LLMAdapterSettings,
     http_client: httpx.AsyncClient | None,
 ) -> RawProviderResult:
-    contents, config = _build_google_request_args(request)
+    contents, config = _build_google_request_args(request, settings.gemini_thinking_budget)
     raw_http, owned = _acquire_async_http_client(http_client, request.timeout_s)
     http_options = genai_types.HttpOptions(
         timeout=max(1, int(request.timeout_s * 1000)),

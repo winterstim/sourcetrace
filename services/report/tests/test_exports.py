@@ -102,11 +102,14 @@ def test_workbook_has_five_sheets_and_live_formulas(conn, seed: Seeder, tmp_path
     workbook = load_workbook(path)
     assert workbook.sheetnames == list(SHEET_NAMES)
     summary = workbook["Executive_Summary"]
-    formulas = [summary.cell(row=r, column=2).value for r in range(2, 10)]
+    formulas = [summary.cell(row=r, column=3).value for r in range(2, summary.max_row + 1)]
     assert all(isinstance(f, str) and f.startswith("=") for f in formulas)
-    assert formulas[0] == "=SUM(Verified_Facts!I2:I4)"
-    assert formulas[1] == '=COUNTIF(Verified_Facts!F2:F4,">=1")'
-    assert "AVERAGE(Benchmark_Results!F2:F2)" in formulas[4]
+    assert formulas[0] == "=SUM(Verified_Facts!I:I)"
+    assert formulas[1] == '=COUNTIFS(Verified_Facts!J:J,"document")'
+    assert formulas[2] == '=COUNTIFS(Verified_Facts!J:J,"document",Verified_Facts!F:F,">=1")'
+    assert "AVERAGE(Benchmark_Results!F:F)" in formulas[8]
+    # Whole columns: no fixed row range that stops matching as the data grows.
+    assert not any(re.search(r"[A-Z]+\d+:[A-Z]+\d+", f) for f in formulas)
     recon = workbook["Reconciliation_Audit"]
     assert recon["H2"].value == '=IF(C2=D2+E2,"PASS","FAIL")'
     facts = workbook["Verified_Facts"]
@@ -120,6 +123,8 @@ def test_proof_url_follows_the_contract(conn, seed: Seeder) -> None:
     urls = [row[7] for row in facts.rows]
     assert all(isinstance(u, str) and u.startswith("https://site.example/#doc=") for u in urls)
     assert proof_url("", "d" * 64, 2, "a b[0]") == f"#doc={'d' * 64}&page=2&field=a%20b%5B0%5D"
+    # A value without a page (registry metadata) has no empty page parameter.
+    assert proof_url("", "d" * 64, None, "cik") == f"#doc={'d' * 64}&field=cik"
 
 
 def test_text_cells_never_become_formulas(tmp_path: Path) -> None:
@@ -161,7 +166,7 @@ def test_sheets_sync_uses_three_requests_and_writes_every_tab(
     assert [d["range"] for d in values["data"]] == [f"'{n}'!A1" for n in SHEET_NAMES]
     assert values["valueInputOption"] == "USER_ENTERED"
     summary_rows = values["data"][0]["values"]
-    assert summary_rows[1][1].startswith("=SUM(")
+    assert summary_rows[1][2].startswith("=SUM(")
 
 
 def test_sheets_retry_on_429_then_succeed(
@@ -236,4 +241,54 @@ def test_verified_values_count_distinct_extractions(
 
     assert compute_metrics(load_report_data(conn)).verified_values == 2
     summary = next(s for s in sheets if s.name == "Executive_Summary")
-    assert summary.rows[0][1].text == "=SUM(Verified_Facts!I2:I4)"
+    assert summary.rows[0][2].text == "=SUM(Verified_Facts!I:I)"
+
+
+def test_verified_facts_sheet_says_where_each_value_comes_from() -> None:
+    from datetime import UTC, datetime
+
+    from report.models import Fact, ReportData
+    from report.tables import build_sheets
+
+    def fact(extraction_id: str, **overrides: object) -> Fact:
+        base: dict[str, object] = {
+            "extraction_id": extraction_id,
+            "doc_id": "d" * 64,
+            "doc_type": "sec_filing",
+            "field_path": extraction_id,
+            "value_raw": "v",
+            "value_normalized": "v",
+            "currency": None,
+            "citation_id": "c",
+            "page_num": 1,
+            "bbox_norm": (0.1, 0.1, 0.2, 0.2),
+            "match_method": "exact",
+            "match_score": 1.0,
+            "image_path": None,
+            "verified_at": datetime(2026, 1, 1, tzinfo=UTC),
+        }
+        base.update(overrides)
+        return Fact(**base)  # type: ignore[arg-type]
+
+    data = ReportData(
+        facts=[
+            fact("a"),
+            fact(
+                "b",
+                citation_id=None,
+                page_num=None,
+                bbox_norm=None,
+                match_method=None,
+                provenance="metadata",
+                provenance_detail="SEC EDGAR metadata",
+            ),
+        ]
+    )
+    sheet = next(
+        s for s in build_sheets(data, "https://example.test/") if s.name == "Verified_Facts"
+    )
+    assert sheet.headers[9:11] == ("source", "highlight")
+    assert [row[9] for row in sheet.rows] == ["document", "SEC EDGAR metadata"]
+    # Registry metadata has no page, so it never counts as a highlight of either kind.
+    assert [row[10] for row in sheet.rows] == ["line", ""]
+    assert sheet.headers[8] == "value_count"

@@ -111,3 +111,16 @@ def clean_mcp_bench_db(
 @pytest.fixture
 def golden_manifest_path() -> Path:
     return GOLDEN_MANIFEST_PATH
+
+
+@pytest.fixture(autouse=True)
+def _reset_llm_adapter_process_state() -> Iterator[None]:
+    """Circuit breakers and Muse format memory are per-process; isolate every test."""
+    from llm_adapter.breaker import reset_breakers
+    from llm_adapter.drivers import reset_muse_format_memory
+
+    reset_breakers()
+    reset_muse_format_memory()
+    yield
+    reset_breakers()
+    reset_muse_format_memory()

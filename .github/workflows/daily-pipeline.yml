@@ -1,9 +1,9 @@
 name: Daily pipeline
 
+# Manual runs only. The cron schedule is off because hosted minutes are limited; to bring it
+# back, add `schedule: [{cron: "17 5 * * *"}]` under `on:`.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "17 5 * * *"
 
 permissions:
   contents: read
@@ -14,9 +14,20 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      extract_outcome: ${{ steps.extract.outcome }}
+      extract_exit_code: ${{ steps.extract.outputs.exit_code }}
     steps:
+      # Only main publishes. A dispatch from another branch must fail loudly: a skipped job
+      # would show a green run that published nothing.
+      - name: Require the main branch
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error title=Wrong branch::The daily pipeline publishes from main only; this run was started on ${GITHUB_REF}. Dispatch it from main."
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -38,12 +49,43 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: uv run python -m platform_cli migrate
 
+      # Source documents of stored values live under data/ingest_docs. The runner starts empty
+      # every time, so without this the files of older runs are gone and their values could not
+      # be rechecked. The latest earlier copy is restored before ingest. The copy is saved right
+      # after a successful ingest, and only when the folder holds files, so a later failure never
+      # leaves the cache locked for this run and a failed or empty run never replaces a good copy.
+      - name: Restore earlier source documents
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: data/ingest_docs
+          key: ingest-docs-v1-${{ github.run_id }}
+          restore-keys: |
+            ingest-docs-v1-
+
       - name: Ingest documents
+        id: ingest
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: uv run python -m ingest_docs run --source all --watchlist services/registry-sync/config/watchlist.yaml
+
+      - name: Check source documents exist
+        id: ingest_cache
+        if: always()
+        run: |
+          if [ -n "$(find data/ingest_docs -type f -print -quit 2>/dev/null)" ]; then
+            echo "has_docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_docs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save source documents
+        if: always() && steps.ingest.outcome == 'success' && steps.ingest_cache.outputs.has_docs == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: data/ingest_docs
+          key: ingest-docs-v1-${{ github.run_id }}
 
       - name: Sync company registries
         env:
@@ -53,30 +95,61 @@ jobs:
           COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
         run: uv run python -m registry_sync sync --source all
 
-      - name: Extract and verify values
+      # Re-check every stored value against the current guards before new documents are read, so
+      # a value that no longer passes is not published. It makes no model calls and needs no
+      # model keys. A missing source file is skipped with a warning; a source that exists but
+      # cannot be read fails the job (exit code 3). Skipped values, even all of them, only
+      # raise a warning.
+      - name: Revalidate stored values
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m extract revalidate
+
+      # Extraction may fail (quota, provider outage). The report below then builds from the last
+      # good data already in the database, and the final `extract-status` job turns the run red
+      # after the site is deployed.
+      - name: Extract and verify values
+        id: extract
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          ENV: prod
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'google' }}
+          EXTRACT_MODEL: ${{ vars.EXTRACT_MODEL || 'gemini-3.1-flash-lite' }}
+          EXTRACT_REQUESTS_PER_MINUTE: "9"
+          EXTRACT_RETRY_MAX_TOTAL_WAIT_S: "300"
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: uv run python -m extract run --latest
+          MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
+          MUSE_BASE_URL: https://api.meta.ai/v1
+          MUSE_MODEL: ${{ vars.MUSE_MODEL }}
+        # Exit codes: 0 all documents done, 1 run failed, 3 partial (documents failed or the
+        # provider became unavailable). Any non-zero code turns the extract-status job red.
+        run: |
+          set +e
+          uv run python -m extract run --latest
+          code=$?
+          echo "exit_code=${code}" >> "$GITHUB_OUTPUT"
+          exit "${code}"
+
+      - name: Warn that extraction failed
+        if: steps.extract.outcome == 'failure'
+        run: echo "::warning title=Extraction failed::The report is built from the last good data in the database."
 
       - name: Clean and reconcile the sample ledger
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: uv run python -m clean_reconcile run --input fixtures/messy_ledger/sample.csv --format csv
 
-      - name: Build the report
+      - name: Build the site and workbook
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
           SITE_BASE_URL: ${{ vars.SITE_BASE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
-        run: uv run python -m report build --target all
+        run: uv run python -m report build --target all --skip-sheets
 
       - name: Upload site
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -90,14 +163,34 @@ jobs:
           path: dist/portfolio_report.xlsx
           if-no-files-found: error
 
+      # The Google Sheet cannot be rolled back, so it is written only after the site and
+      # workbook passed every gate and were uploaded. It still runs before the Pages deploy job
+      # (a separate job), so the Sheet can briefly link to a site that is not live yet. A Sheets
+      # failure is a warning and never blocks the deploy.
+      - name: Publish the Google Sheet
+        id: sheet
+        continue-on-error: true
+        env:
+          ENV: prod
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          GOOGLE_SHEET_ID: ${{ secrets.GOOGLE_SHEET_ID }}
+          SITE_BASE_URL: ${{ vars.SITE_BASE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+        run: uv run python -m report build --target sheets
+
+      - name: Warn that the Google Sheet was not updated
+        if: steps.sheet.outcome == 'failure'
+        run: echo "::warning title=Google Sheet not updated::The site and workbook were published; the Sheet sync failed."
+
       - name: Prune uv cache
         if: always()
         run: uv cache prune --ci
 
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
@@ -108,3 +201,23 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Runs after the deploy. Extraction failures are tolerated above so the site still ships;
+  # this job makes the overall run fail so the failure is not hidden. Exit code 3 means some
+  # documents were not extracted (partial); any other non-zero code means the run failed.
+  extract-status:
+    needs: [build, publish]
+    if: always() && needs.build.outputs.extract_outcome == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      EXTRACT_EXIT_CODE: ${{ needs.build.outputs.extract_exit_code }}
+    steps:
+      - name: Fail the run because extraction did not finish
+        run: |
+          if [ "${EXTRACT_EXIT_CODE}" = "3" ]; then
+            echo "::error title=Extraction partial::Some documents failed or the provider became unavailable; the site was built from the last good data for them."
+          else
+            echo "::error title=Extraction failed::The site was built from the last good data."
+          fi
+          exit 1

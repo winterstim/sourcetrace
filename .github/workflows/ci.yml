@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: read
+  # gitleaks-action lists the commits of a pull request through the API.
+  pull-requests: read
 
 jobs:
   ci:
@@ -53,7 +55,9 @@ jobs:
 
       - name: Type check (mypy, non-blocking)
         continue-on-error: true
-        run: uv run mypy $(find packages services -maxdepth 2 -name src -type d 2>/dev/null || true)
+        run: |
+          mapfile -t src_dirs < <(find packages services -maxdepth 2 -name src -type d)
+          uv run mypy "${src_dirs[@]}"
 
       - name: Secret scan (gitleaks)
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
@@ -70,7 +74,7 @@ jobs:
         env:
           ENV: ci
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/sourcetrace_platform
-        run: uv run pytest
+        run: uv run pytest --durations=15
 
       - name: Prune uv cache
         if: always()

@@ -4,11 +4,12 @@ version = "0.1.0"
 description = "Read-only reporting views, Excel and Google Sheets exports, and the static proof site"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "core-verify",
     "google-auth>=2.63",
     "gspread>=6.2",
     "jinja2>=3.1.6",
     "openpyxl>=3.1.5",
-    "pillow>=13.0",
+    "pillow>=13.0,<13.1",
     "platform",
     "psycopg>=3.3.10",
     "pydantic>=2.14.4,<3",
@@ -18,6 +19,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+core-verify = { workspace = true }
 platform = { workspace = true }
 
 [build-system]

@@ -4,7 +4,7 @@ import re
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager
 from typing import Any
 
 import psycopg
@@ -83,21 +83,24 @@ def get_connection(
     resolved_dsn = _resolve_dsn(dsn, settings)
     dsn_secrets = _dsn_secrets(resolved_dsn)
     pool = _get_or_create_pool(resolved_dsn)
-    conn_cm = None
-    conn: psycopg.Connection[Any] | None = None
+    conn, stack = _open_connection(pool, service_name, dsn_secrets)
+    with stack:
+        yield conn
 
+
+def _open_connection(
+    pool: psycopg_pool.ConnectionPool[psycopg.Connection[Any]],
+    service_name: str,
+    dsn_secrets: tuple[str, ...],
+) -> tuple[psycopg.Connection[Any], ExitStack]:
+    """Check out a configured connection, retrying cold starts, with a stack that releases it."""
     for attempt in range(1, _MAX_CONNECT_ATTEMPTS + 1):
         try:
-            conn_cm = pool.connection(timeout=float(_CONNECT_TIMEOUT_SECONDS))
-            conn = conn_cm.__enter__()
-            _configure_search_path(conn, service_name)
-            break
+            with ExitStack() as stack:
+                conn = stack.enter_context(pool.connection(timeout=float(_CONNECT_TIMEOUT_SECONDS)))
+                _configure_search_path(conn, service_name)
+                return conn, stack.pop_all()
         except (psycopg.OperationalError, psycopg_pool.PoolTimeout) as exc:
-            if conn_cm is not None:
-                with suppress(psycopg.Error):
-                    conn_cm.__exit__(type(exc), exc, exc.__traceback__)
-                conn_cm = None
-                conn = None
             if attempt >= _MAX_CONNECT_ATTEMPTS:
                 raise
             delay = _RETRY_BACKOFF_SECONDS[attempt - 1]
@@ -109,20 +112,7 @@ def get_connection(
                 error=redact_secrets(str(exc), dsn_secrets),
             )
             time.sleep(delay)
-        except BaseException as exc:
-            if conn_cm is not None:
-                with suppress(psycopg.Error):
-                    conn_cm.__exit__(type(exc), exc, exc.__traceback__)
-            raise
-
-    assert conn is not None and conn_cm is not None
-    try:
-        yield conn
-    except BaseException as exc:
-        conn_cm.__exit__(type(exc), exc, exc.__traceback__)
-        raise
-    else:
-        conn_cm.__exit__(None, None, None)
+    raise AssertionError("unreachable: the last connect attempt returns or raises")
 
 
 def close_pools() -> None:

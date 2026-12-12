@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core_verify import FieldLabels
 from core_verify.models import (
     FieldCandidate,
     ReasonCode,
@@ -29,6 +30,27 @@ class FieldSpec:
     required: bool = True
     supports_scale: bool = False
     example: str | None = None
+    keywords: tuple[str, ...] = ()
+    latest_period_only: bool = False
+    consolidated_total: bool = False
+    metadata_key: str | None = None
+    # Row labels (lower case, whole label) and sentence phrases that name this field in a
+    # document. Handed to the verifier as data; empty means the field is not label-checked.
+    row_label_patterns: tuple[str, ...] = ()
+    phrase_patterns: tuple[str, ...] = ()
+    deny_patterns: tuple[str, ...] = ()
+    deny_unless_sole_column: tuple[str, ...] = ()
+    whole_measure_patterns: tuple[str, ...] = ()
+    total_caption_deny: tuple[str, ...] = ()
+    neutral_headings: tuple[str, ...] = ()
+    prose_neutral_words: tuple[str, ...] = ()
+    prose_after_deny: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.metadata_key is not None and self.value_type not in ("string", "date"):
+            raise ValueError(
+                f"Field {self.field_path!r}: only string and date fields can come from metadata"
+            )
 
 
 CandidateConverter = Callable[
@@ -48,6 +70,25 @@ class DocTypeSpec:
     system_prompt: str
     response_schema: type[BaseModel] = ExtractionOutput
     to_candidates: CandidateConverter | None = None
+    page_keywords: tuple[str, ...] = ()
+
+    def field_labels(self) -> dict[str, FieldLabels]:
+        """Row-label rules of the fields that declare them, keyed by field path."""
+        return {
+            f.field_path: FieldLabels(
+                f.row_label_patterns,
+                f.phrase_patterns,
+                deny_patterns=f.deny_patterns,
+                deny_unless_sole_column=f.deny_unless_sole_column,
+                whole_measure_patterns=f.whole_measure_patterns,
+                total_caption_deny=f.total_caption_deny,
+                neutral_headings=f.neutral_headings,
+                prose_neutral_words=f.prose_neutral_words,
+                prose_after_deny=f.prose_after_deny,
+            )
+            for f in self.fields
+            if f.row_label_patterns
+        }
 
 
 DOC_TYPE_REGISTRY: dict[str, DocTypeSpec] = {}

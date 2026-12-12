@@ -7,7 +7,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 BBoxNorm = tuple[float, float, float, float]
 ValueType = Literal["number", "currency", "date", "string"]
+Provenance = Literal["document", "metadata"]
 RotationDeg = Literal[0, 90, 180, 270]
+BBoxPrecision = Literal["token", "line"]
 
 VALID_VALUE_TYPES: frozenset[str] = frozenset(get_args(ValueType))
 _DOC_ID_RE = re.compile(r"\A[0-9a-f]{64}\Z")
@@ -38,6 +40,7 @@ class ReasonCode(StrEnum):
     LLM_REFUSED = "LLM_REFUSED"
     LLM_ERROR = "LLM_ERROR"
     SCHEMA_INVALID = "SCHEMA_INVALID"
+    CITATION_STALE = "CITATION_STALE"
 
 
 def _validate_bbox_norm(bbox: BBoxNorm) -> BBoxNorm:
@@ -49,17 +52,35 @@ def _validate_bbox_norm(bbox: BBoxNorm) -> BBoxNorm:
     return bbox
 
 
-class PageToken(BaseModel):
+class _HasBBoxNorm(BaseModel):
+    """Checks that a ``bbox_norm`` field is a valid box inside the page."""
+
+    @field_validator("bbox_norm", check_fields=False)
+    @classmethod
+    def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
+        return _validate_bbox_norm(value)
+
+
+class PageToken(_HasBBoxNorm):
     """Single word token on a parsed document page with upright normalized coordinates."""
 
     token_id: str
     text: str
     bbox_norm: BBoxNorm
 
-    @field_validator("bbox_norm")
-    @classmethod
-    def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
-        return _validate_bbox_norm(value)
+
+class TableLayout(BaseModel):
+    """Exact token geometry of one entry of ``ParsedPage.tables``.
+
+    ``start`` and ``end`` are the table's token indexes (end exclusive). ``cells`` mirrors the
+    table's rows: each cell is ``(first_token, end_token, column, column_span)`` with token
+    indexes into ``ParsedPage.tokens`` (end exclusive) and a grid column that is -1 when the
+    table uses row spans and columns cannot be trusted.
+    """
+
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    cells: list[list[tuple[int, int, int, int]]]
 
 
 class ParsedPage(BaseModel):
@@ -76,6 +97,10 @@ class ParsedPage(BaseModel):
     tables: list[list[list[str]]]
     tokens_sha256: str
     image_path: str | None = None
+    table_layouts: list[TableLayout] | None = None
+    # "token": every token box lies on the glyphs of that word. "line": boxes only locate the
+    # line. Pages cached before boxes were exact carry no value, which reads as "line".
+    bbox_precision: BBoxPrecision = "line"
 
 
 class ParsedDocument(BaseModel):
@@ -138,7 +163,7 @@ class NormalizedNumeric(BaseModel):
     raw_numeric: str
 
 
-class VerifiedField(BaseModel):
+class VerifiedField(_HasBBoxNorm):
     """Deterministically verified extraction with derived upright bounding box."""
 
     field_path: str
@@ -153,11 +178,24 @@ class VerifiedField(BaseModel):
     source_quote: str
     match_method: Literal["exact", "normalized", "ocr_fuzzy"]
     match_score: float
+    provenance: Provenance = "document"
+    provenance_detail: str | None = None
+    bbox_precision: BBoxPrecision = "line"
 
-    @field_validator("bbox_norm")
-    @classmethod
-    def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
-        return _validate_bbox_norm(value)
+    @model_validator(mode="after")
+    def _check_provenance(self) -> Self:
+        """A metadata value names its source and points at no document tokens.
+
+        ``page_num`` and ``bbox_norm`` of such a value are placeholders, never a location.
+        """
+        if self.provenance == "metadata":
+            if not self.provenance_detail or not self.provenance_detail.strip():
+                raise ValueError("metadata provenance requires provenance_detail")
+            if self.token_ids:
+                raise ValueError("metadata provenance cannot cite document tokens")
+            if self.value_type in ("number", "currency"):
+                raise ValueError("numeric values cannot come from metadata")
+        return self
 
 
 class RejectedField(BaseModel):

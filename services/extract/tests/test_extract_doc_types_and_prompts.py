@@ -8,6 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from core_verify import PageToken, ParsedDocument, ParsedPage, ReasonCode
+from core_verify.scale import citation_scope
 from extract import prompts as prompts_mod
 from extract.config import ExtractSettings
 from extract.doc_types import (
@@ -50,6 +51,11 @@ _FORBIDDEN_DOMAIN_TERMS = (
     "invoice_number",
     "10-K",
 )
+
+
+def _scale_context(doc: ParsedDocument, page_num: int, token_ids: list[str]) -> tuple[str, bool]:
+    scope = citation_scope(doc, page_num, token_ids)
+    return scope.context, scope.ambiguous
 
 
 def test_core_modules_are_domain_free() -> None:
@@ -446,7 +452,6 @@ def test_long_document_evidence_and_identity(
     requests: list[LLMRequest[ExtractionOutput]] = []
     conflicting = False
     invalid_late = False
-    selection_choice: int | None = None
 
     def fake_call(
         request: LLMRequest[ExtractionOutput], **kwargs: object
@@ -455,28 +460,7 @@ def test_long_document_evidence_and_identity(
 
         requests.append(request)
         content = request.messages[1].content
-        if request.response_schema.__name__ == "_CandidateSelection":
-            assert "surrounding text" in content
-            assert "Candidate 3:" in content
-            assert "2024" in content and "2025" in content
-            assert "most recent period" in request.messages[0].content
-            selected = request.response_schema.model_validate({"candidate_index": selection_choice})
-            return LLMResponse(
-                parsed=selected,
-                raw_text=selected.model_dump_json(),
-                provider="openai",
-                model="test",
-                usage=TokenUsage(
-                    input_tokens=1,
-                    output_tokens=1,
-                    total_tokens=2,
-                    estimated_cost_usd=Decimal("0"),
-                    pricing_version="test",
-                ),
-                latency_ms=1,
-                attempts=1,
-                prompt_sha256="a" * 64,
-            )
+        assert request.response_schema.__name__ != "_CandidateSelection"
         match = re.search(r"\[(p1_t\d+)\]NEEDLE", content)
         value = "WRONG" if match is not None and invalid_late else "NEEDLE"
         quote = "NEEDLE"
@@ -534,10 +518,9 @@ def test_long_document_evidence_and_identity(
         assert conflict.status == "partial"
         assert not conflict.verified_fields
         assert conflict.rejected_fields[0].reason_code == ReasonCode.SCHEMA_INVALID
-        selection_choice = 3
-        selected = extract_document(doc, run_id=uuid4(), settings=settings)
-        assert selected.status == "completed"
-        assert selected.verified_fields[0].value_raw == "NEEDLE"
+        # Disagreeing verified values are never settled by asking a model again.
+        again = extract_document(doc, run_id=uuid4(), settings=settings)
+        assert again.status == "partial" and not again.verified_fields
         invalid_late = True
         failed = extract_document(doc, run_id=uuid4(), settings=settings)
         assert failed.status == "partial"
@@ -890,7 +873,7 @@ def test_continued_page_accepts_verified_previous_scale(
 
 
 def test_currency_qualified_scale_is_local_to_table() -> None:
-    from core_verify.scale import page_scale_context, scale_context_for_citation
+    from core_verify.scale import page_scale_context
 
     words = ["Amounts", "in", "$", "millions", "Revenue", "42", "Count", "Total", "7"]
     tokens = [
@@ -910,18 +893,18 @@ def test_currency_qualified_scale_is_local_to_table() -> None:
     )
     doc = ParsedDocument(doc_id="a" * 64, mime_type="application/pdf", page_count=1, pages=[page])
     assert "[p1_t0003]millions" in page_scale_context(page)
-    first, first_ambiguous = scale_context_for_citation(doc, 1, ["p1_t0005"])
-    second, second_ambiguous = scale_context_for_citation(doc, 1, ["p1_t0008"])
+    first, first_ambiguous = _scale_context(doc, 1, ["p1_t0005"])
+    second, second_ambiguous = _scale_context(doc, 1, ["p1_t0008"])
     assert "[p1_t0003]millions" in first and not first_ambiguous
     assert second == "" and not second_ambiguous
 
     ambiguous_page = page.model_copy(update={"tables": [[["missing"]], [["Count", "7"]]]})
     ambiguous_doc = doc.model_copy(update={"pages": [ambiguous_page]})
-    _, ambiguous = scale_context_for_citation(ambiguous_doc, 1, ["p1_t0008"])
+    _, ambiguous = _scale_context(ambiguous_doc, 1, ["p1_t0008"])
     assert ambiguous
 
 
-def test_adjacent_unscaled_table_accepts_only_its_own_scope(
+def test_adjacent_undeclared_table_is_never_read_as_unscaled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     words = ["Amounts", "in", "$", "millions", "Revenue", "42", "Count", "Total", "7"]
@@ -1005,7 +988,8 @@ def test_adjacent_unscaled_table_accepts_only_its_own_scope(
     )
     try:
         result = extract_document(doc, run_id=uuid4(), settings=settings)
-        assert len(result.verified_fields) == 1
+        assert not result.verified_fields
+        assert any(r.reason_code == ReasonCode.SCALE_UNVERIFIED for r in result.rejected_fields)
         use_wrong_scale = True
         result = extract_document(doc, run_id=uuid4(), settings=settings)
         assert not result.verified_fields
@@ -1015,7 +999,6 @@ def test_adjacent_unscaled_table_accepts_only_its_own_scope(
 
 
 def test_continuation_requires_matching_table_evidence() -> None:
-    from core_verify.scale import scale_context_for_citation
 
     def make_page(number: int, words: str, table: list[list[str]]) -> ParsedPage:
         tokens = [
@@ -1039,17 +1022,14 @@ def test_continuation_requires_matching_table_evidence() -> None:
     doc = ParsedDocument(
         doc_id="a" * 64, mime_type="application/pdf", page_count=2, pages=[first, second]
     )
-    context, ambiguous = scale_context_for_citation(doc, 2, ["p2_t0003"])
+    context, ambiguous = _scale_context(doc, 2, ["p2_t0003"])
     assert "[p1_t0003]millions" in context and not ambiguous
     other = make_page(2, "Table continued Employees 55", [["Employees", "55"]])
-    _, ambiguous = scale_context_for_citation(
-        doc.model_copy(update={"pages": [first, other]}), 2, ["p2_t0003"]
-    )
+    _, ambiguous = _scale_context(doc.model_copy(update={"pages": [first, other]}), 2, ["p2_t0003"])
     assert ambiguous
 
 
 def test_distant_scale_declaration_requires_review() -> None:
-    from core_verify.scale import scale_context_for_citation
 
     words = ["Amounts", "in", "millions", *(["unrelated"] * 40), "Revenue", "42"]
     tokens = [
@@ -1068,5 +1048,5 @@ def test_distant_scale_declaration_requires_review() -> None:
         tokens_sha256="a" * 64,
     )
     doc = ParsedDocument(doc_id="a" * 64, mime_type="application/pdf", page_count=1, pages=[page])
-    context, ambiguous = scale_context_for_citation(doc, 1, [tokens[-1].token_id])
+    context, ambiguous = _scale_context(doc, 1, [tokens[-1].token_id])
     assert not context and ambiguous

@@ -16,6 +16,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Issuing supplier or vendor legal name",
             required=True,
             example="Jones LLC",
+            keywords=("invoice", "from", "vendor", "supplier"),
         ),
         FieldSpec(
             field_path="invoice_number",
@@ -23,6 +24,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Unique invoice identifier",
             required=True,
             example="INV-2026-1005",
+            keywords=("invoice number", "invoice no", "invoice #"),
         ),
         FieldSpec(
             field_path="issue_date",
@@ -30,6 +32,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Invoice issue date normalized to YYYY-MM-DD",
             required=True,
             example="2026-02-17",
+            keywords=("issue date", "invoice date", "date"),
         ),
         FieldSpec(
             field_path="due_date",
@@ -37,6 +40,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Payment due date normalized to YYYY-MM-DD",
             required=True,
             example="2026-04-03",
+            keywords=("due date", "payment due", "terms"),
         ),
         FieldSpec(
             field_path="subtotal_amount",
@@ -44,6 +48,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Pre-tax invoice subtotal amount",
             required=True,
             example="8160.25",
+            keywords=("subtotal", "sub total"),
         ),
         FieldSpec(
             field_path="tax_amount",
@@ -51,6 +56,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Invoice tax or VAT amount",
             required=True,
             example="652.82",
+            keywords=("tax", "vat"),
         ),
         FieldSpec(
             field_path="total_amount",
@@ -58,6 +64,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="Total invoice amount due including tax",
             required=True,
             example="8813.07",
+            keywords=("total", "amount due", "balance due"),
         ),
         FieldSpec(
             field_path="currency",
@@ -65,6 +72,7 @@ SYNTHETIC_INVOICE_DOC_TYPE = DocTypeSpec(
             description="3-letter ISO 4217 currency code",
             required=True,
             example="USD",
+            keywords=("currency", "usd", "eur", "gbp"),
         ),
     ),
 )

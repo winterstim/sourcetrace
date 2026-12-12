@@ -7,7 +7,7 @@ dependencies = [
     "faker>=33",
     "httpx>=0.29",
     "numpy>=2.5",
-    "pillow>=13.0",
+    "pillow>=13.0,<13.1",
     "platform",
     "psycopg>=3.3.10",
     "pydantic>=2.14.4,<3",

@@ -315,7 +315,7 @@ def test_e2e_golden_subset_smoke_and_idempotent_rerun(
     assert (clean_extract_env.artifacts_pages_dir() / f"{_GOLDEN_SEC_HTML}_p1.png").is_file()
 
     # Rerun yields identical row counts across pages, verified, citations, and review_queue
-    summary2 = run_extract(manifest_path=subset_manifest, settings=clean_extract_env)
+    summary2 = run_extract(manifest_path=subset_manifest, settings=clean_extract_env, force=True)
     assert summary2.verified_fields == 21
     assert summary2.review_fields == 1
 
@@ -409,7 +409,7 @@ def test_real_llm_adapter_respx_roundtrip_writes_call_log(
     with respx.mock(assert_all_called=True) as mock_router:
         mock_router.post("https://api.openai.com/v1/responses").mock(side_effect=_openai_handler)
         summary = run_extract(manifest_path=subset_manifest, settings=clean_extract_env)
-        rerun = run_extract(manifest_path=subset_manifest, settings=clean_extract_env)
+        rerun = run_extract(manifest_path=subset_manifest, settings=clean_extract_env, force=True)
 
     assert summary.status == "completed"
     assert rerun.run_id != summary.run_id
