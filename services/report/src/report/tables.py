@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import quote
 
-from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
+from openpyxl.utils import get_column_letter
 
 from report.facts import is_cited
 from report.labels import human_value, humanize, reason_label, source_label

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from conftest import Seeder
-from openpyxl import load_workbook  # type: ignore[import-untyped]
+from openpyxl import load_workbook
 
 from core_verify import GUARD_VERSION
 from report.build import build_report

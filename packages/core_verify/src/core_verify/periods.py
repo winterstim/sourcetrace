@@ -43,6 +43,7 @@ from core_verify.period_dates import (
     quarter_label,
     scan_dates,
 )
+from core_verify.prose import has_digit
 from core_verify.table_headers import YEAR_RE, is_header_row
 
 _MAX_HEADER_ROWS = 8
@@ -105,26 +106,8 @@ def locate_cell(page: ParsedPage, token_indexes: list[int]) -> tuple[int, int, i
     return _locate(page, token_indexes)
 
 
-def _has_digit(text: str) -> bool:
-    return any(ch.isdigit() for ch in text)
-
-
-def _covering(row: list[_Cell], col: int) -> list[int]:
-    return [i for i, (_lo, _hi, c, span) in enumerate(row) if c >= 0 and c <= col < c + span]
-
-
 def _years(text: str) -> list[int]:
     return [int(m) for m in YEAR_RE.findall(text)]
-
-
-def _period_years(text: str) -> list[int]:
-    """Distinct years named by "ended ..."/"as of ..." phrases in ``text``, in reading order."""
-    years: list[int] = []
-    for phrase in _PERIOD_PHRASE_RE.findall(text):
-        for year in _years(phrase):
-            if year not in years:
-                years.append(year)
-    return years
 
 
 def _page_latest_year(page: ParsedPage, own: list[int]) -> int:
@@ -548,7 +531,7 @@ def column_header_texts(
         header_rows += 1
     if row_i < header_rows or row_i >= len(table):
         return [], 0
-    value_cells = [i for i, text in enumerate(table[row_i]) if i > 0 and _has_digit(text)]
+    value_cells = [i for i, text in enumerate(table[row_i]) if i > 0 and has_digit(text)]
     if cell_i not in value_cells:
         return [], 0
     hdr = list(range(header_rows))
@@ -584,7 +567,7 @@ def _judge_cell(
     if row_i < header_rows or row_i >= len(table):
         return Judgement()
     data = table[row_i]
-    value_cells = [i for i, text in enumerate(data) if i > 0 and _has_digit(text)]
+    value_cells = [i for i, text in enumerate(data) if i > 0 and has_digit(text)]
     if cell_i not in value_cells:
         return Judgement()
     ordinal = value_cells.index(cell_i)
@@ -754,18 +737,6 @@ def _fiscal_quarter_is_current(
     )
 
 
-def _period_problem(
-    table: list[list[str]],
-    layout: TableLayout,
-    row_i: int,
-    cell_i: int,
-    page: ParsedPage | None = None,
-    doc: DocumentPeriod | None = None,
-) -> str | None:
-    """Return a mismatch description for the cited cell, or None when it is acceptable."""
-    return _judge_cell(table, layout, row_i, cell_i, page, doc).problem
-
-
 def _prose_judgement(page: ParsedPage, cited: list[int], doc: DocumentPeriod | None) -> Judgement:
     """A citation outside any table must sit next to a period phrase matching the report."""
     unusable = _unusable_period(doc)
@@ -833,7 +804,7 @@ def judge_citation(
     if located is not None:
         t, r, c = located
         return _judge_cell(page.tables[t], layouts[t], r, c, page, doc)
-    numeric = [i for i in cited if _has_digit(page.tokens[i].text)] or cited
+    numeric = [i for i in cited if has_digit(page.tokens[i].text)] or cited
     if any(layout.start <= numeric[0] < layout.end for layout in layouts):
         return Judgement()
     return _prose_judgement(page, numeric, doc)
@@ -858,7 +829,7 @@ def _block_heading(row: list[str], *, colon: bool = False) -> str | None:
     if (
         not label
         or len(label) > _BLOCK_HEADING_MAX_CHARS
-        or _has_digit(label)
+        or has_digit(label)
         or parse_dates(label)
         or _PERIODISH_RE.search(label)
         or is_scale_or_unit_note(label)
@@ -879,7 +850,7 @@ def text_only_heading(row: list[str]) -> str | None:
     if (
         not _LETTERS_RE.search(label)
         or len(label) > _BLOCK_HEADING_MAX_CHARS
-        or _has_digit(label)
+        or has_digit(label)
         or parse_dates(label)
         or is_scale_or_unit_note(label)
     ):
@@ -935,7 +906,7 @@ def segment_row_problem(page: ParsedPage, token_ids: list[str]) -> str | None:
         if heading is not None:
             blocks.append(_Block(heading, " ".join(row[0].split()).endswith(":")))
             continue
-        if row and row[0].strip() and any(_has_digit(cell) for cell in row[1:]):
+        if row and row[0].strip() and any(has_digit(cell) for cell in row[1:]):
             blocks[-1].keys.add(_row_key(row[0]))
             blocks[-1].last_label = row[0]
         if i == row_i:

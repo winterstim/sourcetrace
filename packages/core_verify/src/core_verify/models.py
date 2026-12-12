@@ -52,17 +52,21 @@ def _validate_bbox_norm(bbox: BBoxNorm) -> BBoxNorm:
     return bbox
 
 
-class PageToken(BaseModel):
+class _HasBBoxNorm(BaseModel):
+    """Checks that a ``bbox_norm`` field is a valid box inside the page."""
+
+    @field_validator("bbox_norm", check_fields=False)
+    @classmethod
+    def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
+        return _validate_bbox_norm(value)
+
+
+class PageToken(_HasBBoxNorm):
     """Single word token on a parsed document page with upright normalized coordinates."""
 
     token_id: str
     text: str
     bbox_norm: BBoxNorm
-
-    @field_validator("bbox_norm")
-    @classmethod
-    def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
-        return _validate_bbox_norm(value)
 
 
 class TableLayout(BaseModel):
@@ -159,7 +163,7 @@ class NormalizedNumeric(BaseModel):
     raw_numeric: str
 
 
-class VerifiedField(BaseModel):
+class VerifiedField(_HasBBoxNorm):
     """Deterministically verified extraction with derived upright bounding box."""
 
     field_path: str
@@ -177,11 +181,6 @@ class VerifiedField(BaseModel):
     provenance: Provenance = "document"
     provenance_detail: str | None = None
     bbox_precision: BBoxPrecision = "line"
-
-    @field_validator("bbox_norm")
-    @classmethod
-    def _check_bbox(cls, value: BBoxNorm) -> BBoxNorm:
-        return _validate_bbox_norm(value)
 
     @model_validator(mode="after")
     def _check_provenance(self) -> Self:
