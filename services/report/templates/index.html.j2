@@ -1,13 +1,13 @@
 {% extends "base.html.j2" %}
+{% block header_extra %}{% if as_of %}<span class="asof">Data as of {{ as_of }}</span>{% endif %}{% endblock %}
 {% block content %}
 <section id="first-screen">
-  <h1>{{ sentence }}</h1>
+  <p class="lead">{{ sentence }}</p>
   <ul class="headline">
   {% for item in headline %}
     <li><strong>{{ item.value }}</strong> <span>{{ item.label }}</span></li>
   {% endfor %}
   </ul>
-  {% if as_of %}<p class="asof">Data as of {{ as_of }}</p>{% endif %}
   {% if hero %}
   <figure class="page hero">
     <a href="{{ hero.href }}">
@@ -24,9 +24,16 @@
 <section id="documents">
   <h2>Documents</h2>
   {% if documents %}
-  <ul>
+  <ul class="doc-grid">
   {% for doc in documents %}
-    <li><a href="{{ doc.href }}">{{ doc.title }}</a> ({{ doc.value_count }} values)</li>
+    <li class="doc-card">
+      <a href="{{ doc.href }}" title="{{ doc.title }}">
+        <span class="doc-company">{{ doc.company }}</span>
+        {% if doc.form %}<span class="badge">{{ doc.form }}</span>{% endif %}
+        {% if doc.when %}<span class="doc-date">{{ doc.when }}</span>{% endif %}
+        <span class="doc-count">{{ doc.value_count }} values</span>
+      </a>
+    </li>
   {% endfor %}
   </ul>
   {% else %}
@@ -37,35 +44,35 @@
 {% if benchmark_rows %}
 <section id="benchmark">
   <h2>Model benchmark</h2>
-  <table>
+  <div class="table-wrap"><table class="plain">
     <thead><tr>{% for header in benchmark_headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
     <tbody>
     {% for row in benchmark_rows %}
-      <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+      <tr>{% for cell in row %}<td{% if loop.index > 4 %} class="num"{% endif %}>{{ cell }}</td>{% endfor %}</tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 
 <section id="review-queue">
   <h2>Held back for review</h2>
   {% if review_rows %}
-  <table>
+  <div class="table-wrap"><table class="review">
     <thead><tr><th>Source</th><th>Reason</th><th>Items</th></tr></thead>
     <tbody>
     {% for row in review_rows %}
-      <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+      <tr><td><span class="badge neutral">{{ row[0] }}</span></td><td>{{ row[1] }}</td><td class="num">{{ row[2] }}</td></tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
   {% else %}
   <p>Nothing is waiting for review.</p>
   {% endif %}
 </section>
 
 <section id="connect">
-  <h2>Illustrative integration shape</h2>
+  <h2>Sketch: a possible API and webhook (not built yet)</h2>
   <p>{{ integration_note }}</p>
   <h3>API request</h3>
   <pre>{{ api_request }}</pre>

@@ -1,9 +1,9 @@
-"""Round 10: the first clause after an amount, caption durations, percentage columns, codes."""
+"""The first clause after an amount, caption durations, percentage columns, codes."""
 
 from pathlib import Path
 
 import pytest
-from test_r7_guard_fixtures import _FILLER, _same, verified
+from test_guard_fixtures import _FILLER, _same, verified
 
 from core_verify import (
     GUARD_VERSION,

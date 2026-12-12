@@ -187,6 +187,7 @@ def parse_decimal_value(
     raw: str | float | int | Decimal,
     locale_hint: str | None = None,
 ) -> Decimal | None:
+    """Parse a number written in US or European style into a Decimal, or None if it is not one."""
     if isinstance(raw, bool):
         return None
     if isinstance(raw, Decimal):
@@ -270,6 +271,7 @@ def parse_date_with_ambiguity(
     raw: str,
     locale_hint: str | None,
 ) -> tuple[date | None, bool]:
+    """Parse a date, returning it and whether day and month could be read either way."""
     s = normalize_display_text(raw).strip().rstrip(",;.")
     if not s:
         return None, False

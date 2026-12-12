@@ -1,3 +1,4 @@
+from report.fingerprint import no_fingerprint
 from report.gates import GateFailure, check_site_base_url, scan_sheets
 from report.sheets import sync_sheets
 from report.targets.base import BuildContext, Target
@@ -22,13 +23,8 @@ def _publish(ctx: BuildContext) -> None:
     )
 
 
-def _fingerprint(ctx: BuildContext) -> list[tuple[str, str]]:
-    del ctx
-    return []
-
-
 def _skip_reason(ctx: BuildContext) -> str | None:
     return "--skip-sheets" if ctx.skip_sheets else None
 
 
-TARGET = Target("sheets", _stage, _gate, _publish, _fingerprint, _skip_reason)
+TARGET = Target("sheets", _stage, _gate, _publish, no_fingerprint, _skip_reason)

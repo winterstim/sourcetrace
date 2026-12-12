@@ -1,3 +1,4 @@
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,9 +23,9 @@ TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
 STATIC_FILES = ("style.css", "proof-link.js")
 
 SENTENCE = (
-    "SourceTrace links each value read from a document to where it sits on the source page: "
-    "an exact highlight where the number was measured, a line-level highlight where only its "
-    "line is known. Values taken from SEC EDGAR metadata are labelled as such."
+    "SourceTrace links each value read from a document to its place on the source page. "
+    "Where the exact number can be boxed it is highlighted, otherwise its whole line is. "
+    "Values from SEC EDGAR metadata are labelled as such."
 )
 
 NOT_RECHECKED_LABEL = "not rechecked under current rules"
@@ -122,17 +123,33 @@ def _benchmark_row(row: SiteBenchmarkRow) -> list[str]:
     ]
 
 
+def _stylesheet_version() -> str:
+    """Short content hash so browsers refetch the stylesheet when it changes."""
+    return hashlib.sha256((TEMPLATES_DIR / "style.css").read_bytes()).hexdigest()[:10]
+
+
 def _environment() -> Environment:
-    return Environment(
+    env = Environment(
         loader=FileSystemLoader(TEMPLATES_DIR),
         autoescape=select_autoescape(["html", "j2"]),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
     )
+    env.globals["css_version"] = _stylesheet_version()
+    return env
 
 
 def _doc_title(document: SiteDocument) -> str:
     return document.title
+
+
+def _title_parts(title: str) -> dict[str, str]:
+    """Split "Company - Form, dated X" into display parts; presentation only."""
+    company, sep, rest = title.partition(" - ")
+    if not sep:
+        return {"company": title, "form": "", "when": ""}
+    form, _, when = rest.partition(", ")
+    return {"company": company, "form": form, "when": when}
 
 
 def _value_key(doc_id: str, value_id: str) -> tuple[str, str]:
@@ -309,6 +326,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
             {
                 "href": f"docs/{doc.doc_id}.html",
                 "title": _doc_title(doc),
+                **_title_parts(_doc_title(doc)),
                 "value_count": len(doc.value_ids),
             }
             for doc in _sort_key_documents(site)
@@ -386,6 +404,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
                         if key in citations_by_value and citations_by_value[key].precision == "line"
                         else ""
                     ),
+                    "is_metadata": value.provenance == "metadata",
                     "source_detail": value.provenance_detail or "",
                     "stale": not value.rechecked,
                     "linked": key in citations_by_value,

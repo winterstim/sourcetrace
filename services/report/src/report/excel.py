@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from openpyxl import Workbook
-from openpyxl.styles import Font  # type: ignore[import-untyped]
+from openpyxl.styles import Font
 
 from report.tables import Formula, Sheet
 

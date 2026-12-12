@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 import yaml
-from test_r7_revalidate_parity import _seed
+from test_revalidate_parity import _seed
 
 from core_verify import DocumentParseError
 from extract.__main__ import main, revalidate_exit_code, revalidate_warnings

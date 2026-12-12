@@ -1,9 +1,9 @@
-"""Round 9: trailing scope in sentences, caption durations, hidden text, currency, headers."""
+"""Trailing scope in sentences, caption durations, hidden text, currency, headers."""
 
 from pathlib import Path
 
 import pytest
-from test_r7_guard_fixtures import _same, verified
+from test_guard_fixtures import _same, verified
 
 _YEAR = "for the year ended December 31, 2025"
 

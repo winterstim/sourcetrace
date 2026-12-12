@@ -325,14 +325,6 @@ def _label_cells(table: list[list[str]]) -> set[str]:
     }
 
 
-def scale_context_for_citation(
-    parsed_doc: ParsedDocument, page_num: int, token_ids: list[str]
-) -> tuple[str, bool]:
-    """Return applicable declarations and whether table scope is ambiguous for cited tokens."""
-    scope = citation_scope(parsed_doc, page_num, token_ids)
-    return scope.context, scope.ambiguous
-
-
 def _nearest_primary(scope: CitationScope) -> Declaration | None:
     """The declaration that governs the cited row: the primary one, or on a count row the
     secondary one ("shares in thousands")."""
