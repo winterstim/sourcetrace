@@ -120,6 +120,7 @@ span.stale { font-size: 0.85em; white-space: nowrap; }
 }
 
 td .badge { white-space: normal; }
+.values td .badge { white-space: nowrap; border-radius: 6px; }
 .lead, .hero figcaption { overflow-wrap: anywhere; }
 
 .values td[data-label="Value"], .values td[data-label="As read"] { white-space: nowrap; }

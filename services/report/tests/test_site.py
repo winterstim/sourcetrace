@@ -139,7 +139,7 @@ def test_metadata_value_is_labelled_honestly_and_not_counted_as_highlighted(
     assert metrics["metadata_values"] == 1 and metrics["bbox_coverage"] == 1.0
     assert len(_json(site / "data" / "citations.json")) == 1
     page = (site / "docs" / f"{doc}.html").read_text()
-    assert "from SEC EDGAR metadata" in page
+    assert "SEC EDGAR" in page
     assert 'title="SEC EDGAR metadata (accession 0000900001-26-000010, form 10-K)"' in page
     assert 'href="#f-cik"' not in page
     index = (site / "index.html").read_text()
