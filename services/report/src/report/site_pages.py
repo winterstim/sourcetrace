@@ -1,3 +1,4 @@
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -122,13 +123,20 @@ def _benchmark_row(row: SiteBenchmarkRow) -> list[str]:
     ]
 
 
+def _stylesheet_version() -> str:
+    """Short content hash so browsers refetch the stylesheet when it changes."""
+    return hashlib.sha256((TEMPLATES_DIR / "style.css").read_bytes()).hexdigest()[:10]
+
+
 def _environment() -> Environment:
-    return Environment(
+    env = Environment(
         loader=FileSystemLoader(TEMPLATES_DIR),
         autoescape=select_autoescape(["html", "j2"]),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
     )
+    env.globals["css_version"] = _stylesheet_version()
+    return env
 
 
 def _doc_title(document: SiteDocument) -> str:
