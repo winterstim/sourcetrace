@@ -91,12 +91,12 @@ def test_document_page_shows_units_labels_and_alt_text(
     build_report(report_settings, target="html")
     html = (_site(report_settings) / "docs" / f"{doc}.html").read_text()
     assert "$78.2 billion" in html and "78,213 (in millions)" in html
-    assert "\u20ac5,866.00" in html and "5.866,00" not in html
-    assert ">Cash equivalents</a>" in html
+    assert "\u20ac5,866.00" in html and ">5.866,00<" not in html
+    assert ">Cash and cash equivalents</a>" in html
     alt = re.search(r'alt="(Page 1 of [^"]*)"', html)
     assert alt is not None
     assert "Acme Corp. - 10-Q" in alt.group(1) and "highlighted:" in alt.group(1)
-    assert "Cash equivalents" in alt.group(1)
+    assert "Cash and cash equivalents" in alt.group(1)
 
 
 def test_index_sorts_documents_and_states_data_date(
@@ -164,15 +164,15 @@ def test_workbook_shows_numbers_without_recalculation(
     assert live.calculation.fullCalcOnLoad is True
 
 
-def test_benchmark_average_is_n_a_without_runs(
+def test_benchmark_sheet_and_rows_are_dropped_without_runs(
     report_settings: ReportSettings, seed: Seeder, conn, tmp_path: Path
 ) -> None:
     doc = seed.document("nobench")
     seed.value(doc, "total", "1")
     sheets = build_sheets(load_report_data(conn), "https://s.example/")
     summary = next(s for s in sheets if s.name == "Executive_Summary")
-    row = next(r for r in summary.rows if r[0] == "Average benchmark accuracy")
-    assert row[1] == "n/a" and "n/a" in row[2].text  # type: ignore[union-attr]
+    assert not any(r[0] in ("Benchmark runs", "Average benchmark accuracy") for r in summary.rows)
+    assert "Benchmark_Results" not in [s.name for s in sheets]
 
 
 def test_workbook_facts_carry_labels_values_and_scale(
@@ -191,7 +191,7 @@ def test_workbook_facts_carry_labels_values_and_scale(
         dict(zip(header, [c.value for c in r], strict=True)) for r in sheet.iter_rows(min_row=2)
     ]
     cash = next(r for r in rows if r["field_path"] == "cash_equivalents")
-    assert cash["field_label"] == "Cash equivalents"
+    assert cash["field_label"] == "Cash and cash equivalents"
     assert cash["value_display"] == "$78.2 billion"
     assert cash["value_reported"] == "78,213 (in millions)"
     assert cash["value_number"] == 78_213_000_000 and cash["table_scale"] == 1_000_000

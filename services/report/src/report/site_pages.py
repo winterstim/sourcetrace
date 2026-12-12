@@ -3,17 +3,19 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 
+from report.images import bbox_to_rect, crop_around, pad_box
 from report.labels import (
     LINE_HIGHLIGHT_LABEL,
     LINE_HIGHLIGHT_NOTE,
     METADATA_SOURCE_LABEL,
+    display_company,
     human_value,
     humanize,
     reason_label,
     source_label,
     value_caption,
 )
-from report.models import SiteBenchmarkRow, SiteCitation, SiteDocument, SiteValue
+from report.models import SiteBenchmarkRow, SiteCitation, SiteDocument, SitePage, SiteValue
 from report.site_data import SiteData
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
@@ -45,8 +47,8 @@ WEBHOOK_EXAMPLE = """POST https://hooks.example.com/sourcetrace   (n8n or Zapier
 }"""
 
 INTEGRATION_NOTE = (
-    "Illustrative integration shape. This is a sketch of how a hosted API and webhook could "
-    "look. No hosted API or webhook is available yet."
+    "A sketch of how a hosted API and webhook could look. No hosted API or webhook is "
+    "available yet."
 )
 
 BENCHMARK_HEADERS = (
@@ -77,14 +79,20 @@ def _coord(value: float) -> str:
     return f"{value:.6f}"
 
 
-def _rect_view(citation: SiteCitation) -> RectView:
+def _rect_view(citation: SiteCitation, page: SitePage | None = None) -> RectView:
     rect = citation.rect
+    x, y, width, height = rect.x, rect.y, rect.width, rect.height
+    if page is not None:
+        padded = pad_box(
+            (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height), page.width, page.height
+        )
+        x, y, width, height = bbox_to_rect(padded)
     return RectView(
         id=citation.value_id,
-        x=_coord(rect.x),
-        y=_coord(rect.y),
-        width=_coord(rect.width),
-        height=_coord(rect.height),
+        x=_coord(x),
+        y=_coord(y),
+        width=_coord(width),
+        height=_coord(height),
         css_class="line" if citation.precision == "line" else "",
     )
 
@@ -160,7 +168,7 @@ def _sort_key_documents(site: SiteData) -> list[SiteDocument]:
         ordered,
         key=lambda d: (
             not pick(d.doc_id, "company", COMPANY_FIELDS),
-            pick(d.doc_id, "company", COMPANY_FIELDS).casefold(),
+            display_company(pick(d.doc_id, "company", COMPANY_FIELDS)).casefold(),
         ),
     )
 
@@ -170,7 +178,7 @@ def _as_of(watermark: str) -> str:
     return watermark[:10] if len(watermark) >= 10 else ""
 
 
-def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
+def _hero(site: SiteData, titles: dict[str, str], site_dir: Path) -> dict[str, object] | None:
     by_value: dict[tuple[str, str], SiteValue] = {
         _value_key(value.doc_id, value.value_id): value for value in site.values
     }
@@ -182,14 +190,36 @@ def _hero(site: SiteData, titles: dict[str, str]) -> dict[str, object] | None:
         if page is None:
             continue
         value = by_value[_value_key(citation.doc_id, citation.value_id)]
+        # A zoomed band around the value: a full page shrunk to a phone screen is unreadable.
+        crop_name = f"{Path(page.image).stem}_hero.webp"
+        crop_rel = f"{Path(page.image).parent.as_posix()}/{crop_name}"
+        padded = pad_box(
+            (
+                citation.rect.x,
+                citation.rect.y,
+                citation.rect.x + citation.rect.width,
+                citation.rect.y + citation.rect.height,
+            ),
+            page.width,
+            page.height,
+        )
+        crop_w, crop_h, (rx, ry, rw, rh) = crop_around(
+            site_dir / page.image, site_dir / crop_rel, padded
+        )
         return {
-            "image": page.image,
+            "image": crop_rel,
             "alt": _page_alt(
                 titles[citation.doc_id], citation.page_num, [humanize(value.field_path)]
             ),
-            "width": page.width,
-            "height": page.height,
-            "rect": _rect_view(citation),
+            "width": crop_w,
+            "height": crop_h,
+            "rect": RectView(
+                id=citation.value_id,
+                x=_coord(rx),
+                y=_coord(ry),
+                width=_coord(rw),
+                height=_coord(rh),
+            ),
             "caption": value_caption(
                 titles[citation.doc_id],
                 value.field_path,
@@ -250,7 +280,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         "title": "SourceTrace",
         "sentence": SENTENCE,
         "headline": headline,
-        "hero": _hero(site, titles),
+        "hero": _hero(site, titles, site_dir),
         "as_of": _as_of(metrics.source_watermark),
         "documents": [
             {
@@ -289,7 +319,7 @@ def render_site(site: SiteData, site_dir: Path) -> None:
                 for citation in site.citations
                 if citation.doc_id == document.doc_id and citation.page_num == page.page_num
             ]
-            rects = [_rect_view(citation) for citation in on_page]
+            rects = [_rect_view(citation, page) for citation in on_page]
             labels = [
                 humanize(values_by_key[_value_key(c.doc_id, c.value_id)].field_path)
                 for c in on_page
@@ -308,13 +338,19 @@ def render_site(site: SiteData, site_dir: Path) -> None:
         for value in values_by_doc.get(document.doc_id, []):
             key = _value_key(value.doc_id, value.value_id)
             human = human_value(value.value_raw, value.currency, value.value_normalized)
+            shown = (
+                display_company(human.display)
+                if value.field_path in COMPANY_FIELDS
+                else human.display
+            )
             rows.append(
                 {
                     "id": value.value_id,
                     "label": humanize(value.field_path),
                     "field_path": value.field_path,
-                    "value": human.display,
+                    "value": shown,
                     "reported": human.reported,
+                    "raw": value.value_raw,
                     "page": (
                         METADATA_SOURCE_LABEL
                         if value.provenance == "metadata"

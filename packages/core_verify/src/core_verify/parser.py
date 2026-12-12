@@ -11,6 +11,7 @@ from pdfminer.psexceptions import PSException
 from PIL import Image, ImageDraw
 
 from core_verify.html_layout import (
+    MARGIN_X_PX,
     PAGE_H_PX,
     PAGE_W_PX,
     HtmlPageLayout,
@@ -18,6 +19,7 @@ from core_verify.html_layout import (
     layout_html_lines,
 )
 from core_verify.html_split import (
+    CARRIED_SCALE_PREFIX,
     DEFAULT_HTML_PAGE_MAX_CHARS,
     WordLayout,
     lines_of_element,
@@ -487,16 +489,53 @@ def _html_lines_to_tokens(
     return tokens, layout, page_text, word_to_token
 
 
+_CARRIED_BANNER_TEXT = "Units carried from the table above by SourceTrace"
+
+
+def _carried_word_ranges(lines: list[list[str]]) -> list[tuple[int, int]]:
+    """Word index ranges (start, end) of the carried scale notes among ``lines``."""
+    prefix = CARRIED_SCALE_PREFIX.split()
+    ranges: list[tuple[int, int]] = []
+    offset = 0
+    for line in lines:
+        if line[: len(prefix)] == prefix:
+            ranges.append((offset, offset + len(line)))
+        offset += len(line)
+    return ranges
+
+
 def _render_html_png(
     layout: HtmlPageLayout,
     render_png_dir: Path,
     doc_id: str,
     page_num: int,
+    carried: list[tuple[int, int]] | None = None,
 ) -> str:
+    """Draw the page. A carried scale note is drawn as a distinct banner, not as page text.
+
+    Its words keep their tokens and boxes (scale verification reads them); only the pixels
+    differ, so the page never shows note text that is not part of the document.
+    """
     canvas = Image.new("RGB", (PAGE_W_PX, PAGE_H_PX), "white")
     draw = ImageDraw.Draw(canvas)
     font = layout_font(layout.font_px)
-    for placed in layout.words:
+    hidden: set[int] = set()
+    for start, end in carried or []:
+        words = layout.words[start:end]
+        if not words:
+            continue
+        hidden.update(range(start, end))
+        top = min(w.y0 for w in words)
+        bottom = max(w.y1 for w in words)
+        draw.rectangle(
+            (MARGIN_X_PX, top, PAGE_W_PX - MARGIN_X_PX, bottom),
+            fill=(232, 240, 252),
+            outline=(150, 170, 200),
+        )
+        draw.text((MARGIN_X_PX + 6, top), _CARRIED_BANNER_TEXT, fill=(60, 80, 120), font=font)
+    for index, placed in enumerate(layout.words):
+        if index in hidden:
+            continue
         draw.text((placed.x0, placed.y0), placed.text, fill="black", font=font, anchor="la")
     return _save_png_atomic(canvas, render_png_dir, doc_id, page_num)
 
@@ -584,7 +623,9 @@ def _parse_html(
         tokens, layout, page_text, word_to_token = _html_lines_to_tokens(sub.lines, page_num)
         sub_image: str | None = None
         if render_png_dir is not None:
-            sub_image = _render_html_png(layout, render_png_dir, doc_id, page_num)
+            sub_image = _render_html_png(
+                layout, render_png_dir, doc_id, page_num, _carried_word_ranges(sub.lines)
+            )
         pages.append(
             _build_html_page(
                 page_num,

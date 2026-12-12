@@ -197,8 +197,21 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
     n_paged = sum(1 for page in pages if isinstance(page, int) and page >= 1)
     n_exact = sum(1 for row in document_rows if row[highlight_i] == "exact")
     n_line = sum(1 for row in document_rows if row[highlight_i] == "line")
+    has_bench = bool(data.bench)
     accuracies = [row.avg_accuracy for row in data.bench if row.avg_accuracy is not None]
     n_passed = sum(1 for row in recon_rows if row[-1] == "PASS")
+    bench_rows: list[tuple[str, Cell, Formula]] = [
+        (
+            "Benchmark runs",
+            len(data.bench),
+            Formula("=MAX(COUNTA(Benchmark_Results!A:A)-1,0)"),
+        ),
+        (
+            "Average benchmark accuracy",
+            round(sum(accuracies) / len(accuracies), 6) if accuracies else "n/a",
+            Formula('=IFERROR(AVERAGE(Benchmark_Results!F:F),"n/a")'),
+        ),
+    ]
     # Column B holds the computed value so viewers that do not recalculate (pandas, Quick Look,
     # GitHub preview) still show numbers; column C keeps the live formula for Excel and Sheets.
     summary_rows: list[tuple[str, Cell, Formula]] = [
@@ -234,16 +247,6 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
             Formula("=IFERROR(C5/C3,0)"),
         ),
         (
-            "Benchmark runs",
-            len(data.bench),
-            Formula("=MAX(COUNTA(Benchmark_Results!A:A)-1,0)"),
-        ),
-        (
-            "Average benchmark accuracy",
-            round(sum(accuracies) / len(accuracies), 6) if accuracies else "n/a",
-            Formula('=IFERROR(AVERAGE(Benchmark_Results!F:F),"n/a")'),
-        ),
-        (
             "Reconciliation batches",
             len(data.recon),
             Formula("=MAX(COUNTA(Reconciliation_Audit!A:A)-1,0)"),
@@ -259,9 +262,15 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
             Formula("=SUM(Review_Queue!C:C)"),
         ),
     ]
+    if has_bench:
+        position = next(
+            i for i, row in enumerate(summary_rows) if row[0] == "Reconciliation batches"
+        )
+        summary_rows[position:position] = bench_rows
     summary = Sheet(
         "Executive_Summary",
         ("metric", "value", "live_formula"),
         [[metric, value, formula] for metric, value, formula in summary_rows],
     )
-    return [summary, facts, bench, recon, review]
+    # A benchmark tab with no runs would be an empty sheet, so it is left out.
+    return [summary, facts, *([bench] if has_bench else []), recon, review]

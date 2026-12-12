@@ -49,8 +49,59 @@ REASON_LABELS = {
 }
 
 
+_FIELD_LABELS = {"cash_equivalents": "Cash and cash equivalents"}
+
+_NAME_KEEP = frozenset(
+    {"NVIDIA", "IBM", "AMD", "PLC", "LLC", "LP", "LLP", "NV", "SA", "AG", "SE", "ASML", "TSMC"}
+    | {"USA", "US", "UK", "HP", "SAP", "BP", "CVS", "AT&T", "3M", "GE", "UPS", "EA", "TJX"}
+)
+_NAME_SUFFIX = {
+    "INC": "Inc.",
+    "INC.": "Inc.",
+    "CORP": "Corp.",
+    "CORP.": "Corp.",
+    "CO": "Co.",
+    "CO.": "Co.",
+    "LTD": "Ltd",
+    "LTD.": "Ltd",
+    "CORPORATION": "Corporation",
+    "COMPANY": "Company",
+    "HOLDINGS": "Holdings",
+    "GROUP": "Group",
+}
+
+
+def _name_word(word: str) -> str:
+    core = word.rstrip(",")
+    comma = word[len(core) :]
+    upper = core.upper()
+    if upper in _NAME_KEEP:
+        return upper + comma
+    if upper in _NAME_SUFFIX:
+        return _NAME_SUFFIX[upper] + comma
+    if not any(ch in "AEIOUY" for ch in upper) and any(ch.isalpha() for ch in upper):
+        return upper + comma
+    if any(ch.isdigit() for ch in core):
+        return core + comma
+    return "-".join(part[:1].upper() + part[1:].lower() for part in core.split("-")) + comma
+
+
+def display_company(name: str) -> str:
+    """Title-case an all-capitals registry name (`APPLE INC` -> `Apple Inc.`).
+
+    Names that already mix cases are left alone, and well-known acronyms and legal suffixes
+    (NVIDIA, PLC, LLC) keep their capitals. Stored values are never changed, only the display.
+    """
+    text = name.strip()
+    if not text or text != text.upper() or not any(ch.isalpha() for ch in text):
+        return text
+    return " ".join(_name_word(word) for word in text.split())
+
+
 def humanize(text: str) -> str:
     """`total_revenue` and `invoice.total` become `Total revenue` and `Invoice total`."""
+    if text in _FIELD_LABELS:
+        return _FIELD_LABELS[text]
     words = [
         word.upper() if word.lower() in _ACRONYMS else word
         for word in text.replace("_", " ").replace(".", " ").split()
@@ -90,7 +141,7 @@ def document_title(
     period = _first_value(facts, _PERIOD_FIELDS)
     if company is None:
         return f"{form} {doc_id[:8]}"
-    title = f"{company[1]} - {form}"
+    title = f"{display_company(company[1])} - {form}"
     if period is not None:
         title += f", {_PERIOD_PHRASES.get(period[0], 'dated')} {period[1]}"
     return title
@@ -192,7 +243,7 @@ def value_caption(
     """Caption naming the company, period, field, value with units, and the printed figure."""
     human = human_value(value_raw, currency, normalized)
     if human.reported:
-        return f"{title} - {humanize(field_path)}: {human.display}; printed as {human.reported}"
+        return f"{title} - {humanize(field_path)}: {human.display}; as read {human.reported}"
     details = [part for part in (currency or "", scale_note(normalized)) if part]
     suffix = f" ({', '.join(details)})" if details else ""
     return f"{title} - {humanize(field_path)}: {value_raw}{suffix}"

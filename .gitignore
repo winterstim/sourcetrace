@@ -13,3 +13,5 @@ dist/
 *.duckdb.wal
 *.pem
 *.key
+.DS_Store
+build/

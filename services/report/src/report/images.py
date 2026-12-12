@@ -43,3 +43,58 @@ def convert_page_to_webp(source: Path, dest: Path) -> tuple[int, int]:
     dest.parent.mkdir(parents=True, exist_ok=True)
     image.save(dest, format="WEBP", quality=WEBP_QUALITY, exif=b"")
     return image.width, image.height
+
+
+HERO_WINDOW = (0.34, 0.12)  # crop width and height as fractions of the page
+MIN_BOX_PX = (10.0, 8.0)  # smallest highlight drawn, in page-image pixels
+
+
+def crop_around(
+    source: Path, dest: Path, bbox: BBox
+) -> tuple[int, int, tuple[float, float, float, float]]:
+    """Write a zoomed crop of ``source`` centred on ``bbox``.
+
+    Returns the crop size in pixels and the box as (x, y, width, height) fractions of the
+    crop, so the highlight keeps pointing at the same words.
+    """
+    x0, y0, x1, y1 = validate_bbox(bbox)
+    with Image.open(source) as opened:
+        image = opened.convert("RGB")
+    full_w, full_h = image.size
+    win_w = max(HERO_WINDOW[0], x1 - x0 + 0.08)
+    win_h = max(HERO_WINDOW[1], y1 - y0 + 0.06)
+    win_w, win_h = min(win_w, 1.0), min(win_h, 1.0)
+    left = min(max((x0 + x1) / 2 - win_w / 2, 0.0), 1.0 - win_w)
+    top = min(max((y0 + y1) / 2 - win_h / 2, 0.0), 1.0 - win_h)
+    box = (
+        round(left * full_w),
+        round(top * full_h),
+        round((left + win_w) * full_w),
+        round((top + win_h) * full_h),
+    )
+    crop = image.crop(box)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    crop.save(dest, format="WEBP", quality=WEBP_QUALITY, exif=b"")
+    cw, ch = crop.size
+    rect = (
+        (x0 * full_w - box[0]) / cw,
+        (y0 * full_h - box[1]) / ch,
+        (x1 - x0) * full_w / cw,
+        (y1 - y0) * full_h / ch,
+    )
+    return cw, ch, rect
+
+
+def pad_box(bbox: BBox, width_px: int, height_px: int) -> BBox:
+    """Grow a box that would be too small to see to the minimum size, around its centre."""
+    x0, y0, x1, y1 = bbox
+    out = [x0, y0, x1, y1]
+    for axis, (lo, hi, size_px, minimum) in enumerate(
+        ((x0, x1, width_px, MIN_BOX_PX[0]), (y0, y1, height_px, MIN_BOX_PX[1]))
+    ):
+        need = minimum / size_px if size_px > 0 else 0.0
+        if hi - lo < need:
+            centre = (lo + hi) / 2
+            new_lo = min(max(centre - need / 2, 0.0), 1.0 - need)
+            out[axis], out[axis + 2] = new_lo, new_lo + need
+    return (out[0], out[1], out[2], out[3])
