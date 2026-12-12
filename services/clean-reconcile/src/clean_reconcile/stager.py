@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+from contextlib import ExitStack
 from pathlib import Path
 
 import charset_normalizer
@@ -313,7 +314,9 @@ def stage_file(
     else:
         conn = duckdb.connect(":memory:")
 
-    try:
+    # The connection is closed on any failure below and handed to the caller on success.
+    with ExitStack() as cleanup:
+        cleanup.callback(conn.close)
         conn.execute(
             """
             CREATE OR REPLACE TABLE raw_rows (
@@ -356,9 +359,7 @@ def stage_file(
             raise StagingError(
                 f"DuckDB staging count mismatch: expected {len(staged_rows)}, got {staged_count}"
             )
-    except BaseException:
-        conn.close()
-        raise
+        cleanup.pop_all()
 
     return StagingOutcome(
         conn=conn,

@@ -1,6 +1,7 @@
 import os
-import tempfile
 from pathlib import Path
+
+from core_verify.tokens import atomic_write_bytes
 
 DEFAULT_MAX_JSON_BYTES = 16 * 1024 * 1024
 
@@ -11,20 +12,7 @@ class FileSizeLimitError(ValueError):
 
 def atomic_write_text(target: Path, text: str) -> None:
     """Atomically write UTF-8 text to target using a temp file in the same directory."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        dir=target.parent,
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp_path, target)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
+    atomic_write_bytes(target, text.encode("utf-8"))
 
 
 def read_bounded_text(path: Path, *, max_bytes: int = DEFAULT_MAX_JSON_BYTES) -> str:

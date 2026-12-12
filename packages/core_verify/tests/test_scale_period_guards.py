@@ -18,7 +18,7 @@ from core_verify import (
     verify_extraction_with_scale_guard,
 )
 from core_verify.html_split import CARRIED_SCALE_PREFIX
-from core_verify.scale import apply_scale_guard, scale_context_for_citation
+from core_verify.scale import apply_scale_guard, citation_scope
 from core_verify.scale_text import find_scale_mentions, is_scale_note
 from core_verify.table_headers import is_header_cell, is_header_row
 
@@ -242,6 +242,11 @@ _DOLLAR_TABLE = (
 )
 
 
+def _scale_context(doc: ParsedDocument, page_num: int, token_ids: list[str]) -> tuple[str, bool]:
+    scope = citation_scope(doc, page_num, token_ids)
+    return scope.context, scope.ambiguous
+
+
 def test_table_with_repeated_cell_text_verifies(tmp_path: Path) -> None:
     doc = _parse(tmp_path, f"<html><body>{_DOLLAR_TABLE}</body></html>")
     page = doc.pages[0]
@@ -249,7 +254,7 @@ def test_table_with_repeated_cell_text_verifies(tmp_path: Path) -> None:
         page, "482.5", value="482.5", scale_phrase="in millions", scale_factor=1_000_000
     )
     assert _verify(doc, cand)[0]
-    context, ambiguous = scale_context_for_citation(doc, 1, cand.citation.token_ids)  # type: ignore[union-attr]
+    context, ambiguous = _scale_context(doc, 1, cand.citation.token_ids)  # type: ignore[union-attr]
     assert "millions" in context and not ambiguous
 
 
@@ -351,8 +356,8 @@ def test_sequential_alignment_resolves_pdf_like_page_with_repeated_cells() -> No
     doc = _hand_doc(
         [(words, [[["Total", "$", "5"], ["Total", "$", "6"]], [["Count", "Total", "7"]]])]
     )
-    first, first_ambiguous = scale_context_for_citation(doc, 1, ["p1_t0005"])
-    last, last_ambiguous = scale_context_for_citation(doc, 1, ["p1_t0011"])
+    first, first_ambiguous = _scale_context(doc, 1, ["p1_t0005"])
+    last, last_ambiguous = _scale_context(doc, 1, ["p1_t0011"])
     assert "millions" in first and not first_ambiguous
     assert last == "" and not last_ambiguous
 
@@ -657,9 +662,15 @@ def test_change_columns_and_missing_periods_still_fail_closed(tmp_path: Path) ->
 
 
 def test_abbreviated_month_with_a_dot_keeps_the_year_of_the_period_phrase() -> None:
-    from core_verify.periods import _period_years
+    from core_verify.periods import _PERIOD_PHRASE_RE
 
-    assert _period_years("Fiscal Year Ended Dec. 31, 2025") == [2025]
-    assert _period_years("Years Ended Sept. 27, 2025 and Sept. 28, 2024") == [2025, 2024]
+    assert _PERIOD_PHRASE_RE.findall("Fiscal Year Ended Dec. 31, 2025") == [
+        "Fiscal Year Ended Dec. 31, 2025"
+    ]
+    assert _PERIOD_PHRASE_RE.findall("Years Ended Sept. 27, 2025 and Sept. 28, 2024") == [
+        "Ended Sept. 27, 2025 and Sept. 28, 2024"
+    ]
     # A sentence end still stops the phrase.
-    assert _period_years("Results as of today. Revenue grew in 2019.") == []
+    assert "2019" not in "".join(
+        _PERIOD_PHRASE_RE.findall("Results as of today. Revenue grew in 2019.")
+    )

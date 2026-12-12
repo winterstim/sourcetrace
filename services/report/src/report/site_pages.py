@@ -23,9 +23,9 @@ TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"
 STATIC_FILES = ("style.css", "proof-link.js")
 
 SENTENCE = (
-    "SourceTrace links each value read from a document to where it sits on the source page: "
-    "an exact highlight where the number was measured, a line-level highlight where only its "
-    "line is known. Values taken from SEC EDGAR metadata are labelled as such."
+    "SourceTrace links each value read from a document to its place on the source page. "
+    "Where the exact number can be boxed it is highlighted, otherwise its whole line is. "
+    "Values from SEC EDGAR metadata are labelled as such."
 )
 
 NOT_RECHECKED_LABEL = "not rechecked under current rules"

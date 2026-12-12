@@ -189,17 +189,17 @@ def _drain_stream(stream: IO[bytes] | None, max_bytes: int) -> tuple[bytes, bool
     buf = bytearray()
     truncated = False
     try:
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                break
-            remaining = max(0, max_bytes - len(buf))
-            if remaining > 0:
-                buf.extend(chunk[:remaining])
-            if len(chunk) > remaining:
-                truncated = True
-    except OSError:
-        pass
+        # A pipe that breaks mid-read just ends the read; the bytes already read are kept.
+        with contextlib.suppress(OSError):
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                remaining = max(0, max_bytes - len(buf))
+                if remaining > 0:
+                    buf.extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    truncated = True
     finally:
         with contextlib.suppress(OSError):
             stream.close()
@@ -392,14 +392,13 @@ def _extract_json_objects(raw_text: str) -> list[dict[str, object]]:
     stripped = raw_text.strip()
     if not stripped:
         return []
-    try:
+    # Output that is not one JSON document falls through to the line-by-line reading below.
+    with contextlib.suppress(json.JSONDecodeError):
         parsed = json.loads(stripped)
         if isinstance(parsed, dict):
             return [parsed]
         if isinstance(parsed, list):
             return [item for item in parsed if isinstance(item, dict)]
-    except json.JSONDecodeError:
-        pass
 
     items: list[dict[str, object]] = []
     for line in stripped.splitlines():

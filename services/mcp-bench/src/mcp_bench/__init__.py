@@ -1,4 +1,4 @@
-"""MCP server and benchmark harness for evaluating document extraction agents."""
+"""MCP server and benchmark harness for evaluating extraction runners (CLI tools and APIs)."""
 
 from mcp_bench.config import MCPBenchSettings, has_database_url
 from mcp_bench.harness import (

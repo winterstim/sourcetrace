@@ -1,7 +1,7 @@
 [project]
 name = "mcp-bench"
 version = "0.1.0"
-description = "MCP server and benchmark harness for document extraction agents"
+description = "MCP server and benchmark harness for extraction runners (CLI tools and APIs)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "core-verify",
