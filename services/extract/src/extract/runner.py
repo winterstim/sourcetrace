@@ -40,6 +40,7 @@ from extract.store import (
     cited_pages,
     completed_doc_keys,
     fetch_documents_by_ids,
+    fetch_restored_file_hashes,
     load_manifest_documents,
     load_verified_for_revalidation,
     page_image_exists,
@@ -96,6 +97,15 @@ def _resolve_documents(
         docs = load_manifest_documents(
             settings.default_manifest_path(), settings, rejected=rejected
         )
+    if not doc_ids:
+        # A manifest does not know about restored files; their recorded hash lives in the database.
+        restored = fetch_restored_file_hashes(settings, [doc.doc_id for doc in docs])
+        docs = [
+            doc.model_copy(update={"file_sha256": restored[doc.doc_id]})
+            if doc.doc_id in restored
+            else doc
+            for doc in docs
+        ]
 
     if doc_type is not None:
         docs = [doc for doc in docs if doc.doc_type == doc_type]
