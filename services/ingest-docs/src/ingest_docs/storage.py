@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
@@ -9,6 +10,7 @@ from uuid import UUID
 
 import psycopg
 import pymupdf
+import structlog
 
 from ingest_docs.config import IngestDocsSettings
 from ingest_docs.models import (
@@ -26,6 +28,15 @@ from sourcetrace_platform.db import get_connection
 MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_HTML_BYTES = 25 * 1024 * 1024
 MAX_PDF_PAGES = 500
+# SEC's bot-manager appends a script tag with a random src just before </body></html>
+# on every response, so the same filing hashes differently on every fetch.
+_BOT_SCRIPT_RE = re.compile(
+    rb'<script\s+type="text/javascript"\s+src="/[A-Za-z0-9/_-]+"\s*></script>\s*(?=</body>)',
+    re.IGNORECASE,
+)
+# Largest size gap accepted between a stored filing and a refetch with the script removed.
+_BOT_SCRIPT_SIZE_SLACK = 1024
+logger = structlog.get_logger("ingest_docs.storage")
 _MAX_QUARANTINE_NAME_LEN = 150
 
 
@@ -42,6 +53,50 @@ def _resolve_contained_path(ingest_root: Path, rel_path: str) -> Path:
     if not target.is_relative_to(root_resolved) or target == root_resolved:
         raise ValueError(f"Artifact path escapes ingest_root: {rel_path!r}")
     return target
+
+
+def strip_bot_script(data: bytes) -> tuple[bytes, bool]:
+    """Remove one trailing bot-manager script tag; return the bytes and whether one was found."""
+    stripped, count = _BOT_SCRIPT_RE.subn(b"", data, count=1)
+    return stripped, count > 0
+
+
+def _restore_changed_document(
+    ingest_root: Path,
+    item: SourceItem,
+    existing: StoredDocumentRecord,
+    doc_id: str,
+) -> bool:
+    """Restore a missing stored file from refetched bytes that differ only by the bot script.
+
+    The file is written to the stored path under the stored doc_id, without a hash check,
+    and only when the fetched bytes look like the same filing as the stored row.
+    """
+    if item.mime_type != "text/html" or existing.mime_type != "text/html":
+        return False
+    target = _resolve_contained_path(ingest_root, existing.file_path)
+    if target.exists():
+        return False
+    stripped, found = strip_bot_script(item.raw_bytes)
+    gap = existing.byte_size - len(stripped)
+    if not found or gap < 0 or gap > _BOT_SCRIPT_SIZE_SLACK:
+        logger.warning(
+            "ingest_restore_skipped_mismatch",
+            doc_id=existing.doc_id,
+            accession_number=existing.accession_number,
+            byte_size_stored=existing.byte_size,
+            byte_size_fetched=len(item.raw_bytes),
+        )
+        return False
+    atomic_write_bytes(target, item.raw_bytes)
+    logger.warning(
+        "ingest_restored_with_changed_bytes",
+        doc_id=existing.doc_id,
+        accession_number=existing.accession_number,
+        byte_size_stored=existing.byte_size,
+        byte_size_fetched=len(item.raw_bytes),
+    )
+    return True
 
 
 def _sanitize_quarantine_filename(raw_name: str) -> str:
@@ -289,6 +344,9 @@ def store_and_persist_document(
             if existing.doc_id == doc_id:
                 # The data directory is not persisted between runners; restore missing files.
                 write_document_artifacts(ingest_root, item, doc_id)
+            else:
+                # SEC serves different bytes on every fetch, so the hash rarely matches.
+                _restore_changed_document(ingest_root, item, existing, doc_id)
             _record_run_document(
                 conn,
                 run_id=run_id,

@@ -623,3 +623,27 @@ def test_default_cache_dir_resolves_dotenv_and_env_precedence(
     env_root = tmp_path / "env_data"
     monkeypatch.setenv("DATA_DIR", str(env_root))
     assert default_cache_dir() == env_root / "extract" / "pages"
+
+
+def test_html_differing_only_by_trailing_bot_script_has_identical_tokens(tmp_path: Path) -> None:
+    body = (
+        "<html><head><title>10-K</title></head><body>"
+        "<p>Revenue</p><table><tr><td>Total</td><td>1,234</td></tr></table>"
+    )
+
+    def render(src: str) -> Path:
+        path = tmp_path / f"{src.strip('/').replace('/', '_')}.html"
+        path.write_text(
+            f'{body}<script type="text/javascript"  src="{src}"></script></body></html>',
+            encoding="utf-8",
+        )
+        return path
+
+    first = parse_document(render("/aaaa/bbbb"), "a" * 64, cache_dir=tmp_path / "c1")
+    second = parse_document(render("/Zz9_-/Qq"), "a" * 64, cache_dir=tmp_path / "c2")
+
+    assert first.pages[0].tokens == second.pages[0].tokens
+    assert first.pages[0].tokens
+    assert compute_tokens_sha256(first.pages[0].tokens) == compute_tokens_sha256(
+        second.pages[0].tokens
+    )

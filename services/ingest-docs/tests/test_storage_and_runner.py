@@ -934,3 +934,136 @@ def test_cli_watchlist_missing_file_is_a_usage_error(
     with pytest.raises(SystemExit) as excinfo:
         main(["run", "--source", "edgar", "--watchlist", str(tmp_path / "missing.yaml")])
     assert excinfo.value.code == 2
+
+
+_ACCESSION = "0000000001-26-000007"
+_FILING_DIR = f"edgar/0000000001/{_ACCESSION}"
+_FILING_URI = "https://www.sec.gov/Archives/edgar/data/1/filing.htm"
+_FILING_BODY = b"<html><body><p>Revenue</p><table><tr><td>Total</td><td>1,234</td></tr></table>"
+
+
+def _filing_item(script_src: str) -> SourceItem:
+    raw = _FILING_BODY + f'<script type="text/javascript"  src="{script_src}"></script>'.encode()
+    return SourceItem(
+        doc_type="sec_filing",
+        mime_type="text/html",
+        raw_bytes=raw + b"</body></html>",
+        source_uri=_FILING_URI,
+        filename="filing.htm",
+        relative_dir=_FILING_DIR,
+        cik="0000000001",
+        accession_number=_ACCESSION,
+        form_type="10-K",
+        filing_date=date(2026, 1, 2),
+    )
+
+
+def _store(settings: IngestDocsSettings, item: SourceItem, run_id: object, root: Path):  # type: ignore[no-untyped-def]
+    from ingest_docs.storage import store_and_persist_document
+
+    return store_and_persist_document(
+        settings,
+        ingest_root=root,
+        run_id=run_id,  # type: ignore[arg-type]
+        item=item,
+        doc_id=compute_sha256(item.raw_bytes),
+        page_count=1,
+    )
+
+
+def _new_run(settings: IngestDocsSettings) -> object:
+    from datetime import UTC, datetime
+
+    from ingest_docs.storage import insert_ingest_run
+
+    run_id = uuid4()
+    insert_ingest_run(
+        settings,
+        run_id=run_id,
+        doc_source="edgar",
+        config_hash="x" * 8,
+        seed=None,
+        started_at=datetime.now(UTC),
+    )
+    return run_id
+
+
+def test_dedup_restores_missing_file_when_only_bot_script_differs(
+    clean_ingest_env: IngestDocsSettings,
+) -> None:
+    from structlog.testing import capture_logs
+
+    root = clean_ingest_env.ingest_root()
+    first_item = _filing_item("/aaaa/bbbb")
+    first = _store(clean_ingest_env, first_item, _new_run(clean_ingest_env), root)
+    assert first.outcome == "inserted"
+    stored_path = root / first.file_path
+    stored_path.unlink()
+
+    second_item = _filing_item("/Zz9_-/Qq/xyz")
+    assert compute_sha256(second_item.raw_bytes) != first.doc_id
+    with capture_logs() as logs:
+        second = _store(clean_ingest_env, second_item, _new_run(clean_ingest_env), root)
+
+    assert second.outcome == "deduplicated"
+    assert second.doc_id == first.doc_id
+    assert stored_path.read_bytes() == second_item.raw_bytes
+    events = [e for e in logs if e["event"] == "ingest_restored_with_changed_bytes"]
+    assert len(events) == 1
+    assert events[0]["doc_id"] == first.doc_id
+    assert events[0]["accession_number"] == _ACCESSION
+    assert events[0]["byte_size_stored"] == first.byte_size
+    assert events[0]["byte_size_fetched"] == len(second_item.raw_bytes)
+
+
+def test_dedup_leaves_existing_file_untouched(clean_ingest_env: IngestDocsSettings) -> None:
+    root = clean_ingest_env.ingest_root()
+    first = _store(clean_ingest_env, _filing_item("/aaaa/bbbb"), _new_run(clean_ingest_env), root)
+    stored_path = root / first.file_path
+    original = stored_path.read_bytes()
+
+    second = _store(clean_ingest_env, _filing_item("/other/path"), _new_run(clean_ingest_env), root)
+
+    assert second.outcome == "deduplicated"
+    assert stored_path.read_bytes() == original
+
+
+def test_dedup_does_not_restore_when_content_really_changed(
+    clean_ingest_env: IngestDocsSettings,
+) -> None:
+    root = clean_ingest_env.ingest_root()
+    first = _store(clean_ingest_env, _filing_item("/aaaa/bbbb"), _new_run(clean_ingest_env), root)
+    stored_path = root / first.file_path
+    stored_path.unlink()
+
+    changed = _filing_item("/other/path")
+    changed = changed.model_copy(
+        update={"raw_bytes": changed.raw_bytes.replace(b"<p>Revenue</p>", b"<p>Revenue</p>" * 200)}
+    )
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        second = _store(clean_ingest_env, changed, _new_run(clean_ingest_env), root)
+
+    assert second.outcome == "deduplicated"
+    assert not stored_path.exists()
+    assert [e["event"] for e in logs] == ["ingest_restore_skipped_mismatch"]
+
+
+def test_restore_never_escapes_ingest_root(
+    clean_ingest_env: IngestDocsSettings, tmp_path: Path
+) -> None:
+    root = clean_ingest_env.ingest_root()
+    first = _store(clean_ingest_env, _filing_item("/aaaa/bbbb"), _new_run(clean_ingest_env), root)
+    escaped = "../../escaped.html"
+    with get_connection("ingest_docs", settings=clean_ingest_env) as conn:
+        conn.execute(
+            "UPDATE ingest_docs.documents SET file_path = %s WHERE doc_id = %s",
+            (escaped, first.doc_id),
+        )
+        if not conn.autocommit:
+            conn.commit()
+
+    with pytest.raises(ValueError, match="escapes ingest_root"):
+        _store(clean_ingest_env, _filing_item("/other/path"), _new_run(clean_ingest_env), root)
+    assert not (root / escaped).resolve().exists()
