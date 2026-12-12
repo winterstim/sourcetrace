@@ -530,6 +530,7 @@ def _extract_whole_document(
             scale_field_paths=scale_paths,
             period_field_paths=_period_paths(doc_type_spec),
             total_field_paths=_total_paths(doc_type_spec),
+            field_labels=doc_type_spec.field_labels(),
             document_period_end=record_end,
             document_form_type=record_form,
         )
@@ -777,6 +778,7 @@ def _extract_in_chunks(
                 scale_field_paths=scale_paths,
                 period_field_paths=_period_paths(doc_type_spec),
                 total_field_paths=_total_paths(doc_type_spec),
+                field_labels=doc_type_spec.field_labels(),
                 document_period_end=record_end,
                 document_form_type=record_form,
             )

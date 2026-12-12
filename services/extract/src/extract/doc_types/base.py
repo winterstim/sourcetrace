@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from core_verify import FieldLabels
 from core_verify.models import (
     FieldCandidate,
     ReasonCode,
@@ -33,6 +34,10 @@ class FieldSpec:
     latest_period_only: bool = False
     consolidated_total: bool = False
     metadata_key: str | None = None
+    # Row labels (lower case, whole label) and sentence phrases that name this field in a
+    # document. Handed to the verifier as data; empty means the field is not label-checked.
+    row_label_patterns: tuple[str, ...] = ()
+    phrase_patterns: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.metadata_key is not None and self.value_type not in ("string", "date"):
@@ -59,6 +64,14 @@ class DocTypeSpec:
     response_schema: type[BaseModel] = ExtractionOutput
     to_candidates: CandidateConverter | None = None
     page_keywords: tuple[str, ...] = ()
+
+    def field_labels(self) -> dict[str, FieldLabels]:
+        """Row-label rules of the fields that declare them, keyed by field path."""
+        return {
+            f.field_path: FieldLabels(f.row_label_patterns, f.phrase_patterns)
+            for f in self.fields
+            if f.row_label_patterns
+        }
 
 
 DOC_TYPE_REGISTRY: dict[str, DocTypeSpec] = {}

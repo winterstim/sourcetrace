@@ -5,10 +5,10 @@ import warnings
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFont
 
 from core_verify import ParsedDocument, ParsedPage, parse_document, verify_extraction
-from core_verify.html_layout import PAGE_H_PX, PAGE_W_PX
+from core_verify.html_layout import FONT_SIZES, PAGE_H_PX, PAGE_W_PX, layout_font
 from core_verify.models import FieldCandidate, TokenCitation
 
 _DOC_ID = "ab" * 32
@@ -172,3 +172,10 @@ def test_layout_font_is_bundled_and_sized(size: int) -> None:
     from core_verify.html_layout import layout_font
 
     assert layout_font(size).getlength("0123456789") > 0
+
+
+@pytest.mark.parametrize("size", FONT_SIZES)
+def test_layout_font_uses_the_basic_engine_on_every_host(size: int) -> None:
+    font = layout_font(size)
+    assert font.layout_engine == ImageFont.Layout.BASIC
+    assert font.size == size

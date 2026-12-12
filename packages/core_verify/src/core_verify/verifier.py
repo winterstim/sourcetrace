@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -8,6 +8,8 @@ from typing import Literal
 
 from rapidfuzz import fuzz
 
+from core_verify.cells import apply_cell_guard
+from core_verify.labels import FieldLabels, apply_label_guard
 from core_verify.models import (
     VALID_VALUE_TYPES,
     BBoxNorm,
@@ -764,6 +766,7 @@ def verify_extraction_with_scale_guard(
     total_field_paths: Collection[str] = (),
     document_period_end: date | None = None,
     document_form_type: str | None = None,
+    field_labels: Mapping[str, FieldLabels] | None = None,
 ) -> VerificationReport:
     """Verify candidates after rejecting unproven scaled values.
 
@@ -779,9 +782,22 @@ def verify_extraction_with_scale_guard(
     (``document_form_type``, for example "10-Q") fixes the length of the period.
 
     ``total_field_paths`` lists fields that must be a consolidated total (total revenue,
-    operating income): a cell inside a named segment block of a table is rejected for them.
+    operating income): a cell inside a named segment block, or in a table whose columns are
+    segments, is rejected for them.
+
+    ``field_labels`` maps a field to the row labels and phrases that name it; a cited cell
+    must be on a row with such a label (a bare "Total" row takes its meaning from the heading
+    of its block or the caption of its table) and a number quoted from running text must be in
+    a sentence with such a phrase and be followed by a scale word. Numbers cited from a table
+    must be the whole of one cell, with its sign, and not a percentage.
     """
-    safe, scale_rejected = apply_scale_guard(parsed_doc, candidates, scale_field_paths)
+    labels = field_labels or {}
+    safe, scale_rejected = apply_scale_guard(
+        parsed_doc,
+        candidates,
+        scale_field_paths,
+        prose_scaled_paths=set(labels) & set(scale_field_paths),
+    )
     period = (
         document_period(parsed_doc, period_end=document_period_end, form_type=document_form_type)
         if period_field_paths
@@ -790,8 +806,17 @@ def verify_extraction_with_scale_guard(
     safe, period_rejected = apply_period_guard(
         parsed_doc, safe, period_field_paths, doc_period=period, total_field_paths=total_field_paths
     )
+    safe, label_rejected = apply_label_guard(parsed_doc, safe, labels, total_field_paths)
+    amount_paths = {*scale_field_paths, *period_field_paths, *total_field_paths, *labels}
+    safe, cell_rejected = apply_cell_guard(parsed_doc, safe, amount_paths)
     report = verify_extraction(parsed_doc, safe, locale_hint)
     return VerificationReport(
         verified=report.verified,
-        rejected=[*scale_rejected, *period_rejected, *report.rejected],
+        rejected=[
+            *scale_rejected,
+            *period_rejected,
+            *label_rejected,
+            *cell_rejected,
+            *report.rejected,
+        ],
     )

@@ -6,6 +6,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from itertools import pairwise
 
+from core_verify.labels import row_label
 from core_verify.models import (
     FieldCandidate,
     ParsedDocument,
@@ -13,6 +14,8 @@ from core_verify.models import (
     ReasonCode,
     RejectedField,
 )
+from core_verify.periods import locate_cell
+from core_verify.prose import is_prose_citation, prose_scale_problem, token_indexes
 from core_verify.scale_text import explicit_units_declared, find_scale_mentions
 
 _TOKEN_REACH = 2
@@ -20,6 +23,7 @@ _NEARBY_TOKENS = 30
 _MAX_CELL_GAP = 30
 _LOOSE_SPAN_FACTOR = 3
 _LOOSE_SPAN_SLACK = 40
+_COUNT_ROW_RE = re.compile(r"\bshares?\b|\bper[\s-]share\b|\bunits?\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +51,7 @@ class CitationScope:
     declarations: list[Declaration] = field(default_factory=list)
     cited_position: tuple[int, int] = (0, 0)
     window_text: str = ""
+    count_row: bool = False
 
 
 def _declarations(page: ParsedPage, lo: int = 0, hi: int | None = None) -> list[Declaration]:
@@ -269,6 +274,7 @@ def citation_scope(
         declarations=window_declarations,
         cited_position=cited_position,
         window_text=nearby_text,
+        count_row=_is_count_row(page, cited),
     )
     if window_declarations:
         nearby = _declarations(page, nearby_start, end)
@@ -297,6 +303,16 @@ def citation_scope(
     return scope
 
 
+def _is_count_row(page: ParsedPage, cited: list[int]) -> bool:
+    """Whether the cited cell is on a row of share or unit counts, not of amounts."""
+    located = locate_cell(page, cited)
+    if located is None:
+        return False
+    t, row_i, cell_i = located
+    label = row_label(page.tables[t], row_i, cell_i)
+    return label is not None and bool(_COUNT_ROW_RE.search(label))
+
+
 def _label_cells(table: list[list[str]]) -> set[str]:
     return {
         cell.casefold().strip() for row in table for cell in row if re.search(r"[a-zA-Z]", cell)
@@ -312,8 +328,12 @@ def scale_context_for_citation(
 
 
 def _nearest_primary(scope: CitationScope) -> Declaration | None:
+    """The declaration that governs the cited row: the primary one, or on a count row the
+    secondary one ("shares in thousands")."""
     preceding = [
-        d for d in scope.declarations if not d.secondary and d.position < scope.cited_position
+        d
+        for d in scope.declarations
+        if d.secondary == scope.count_row and d.position < scope.cited_position
     ]
     return max(preceding, key=lambda d: d.position) if preceding else None
 
@@ -336,6 +356,7 @@ def apply_scale_guard(
     parsed_doc: ParsedDocument,
     candidates: list[FieldCandidate],
     scale_field_paths: Collection[str],
+    prose_scaled_paths: Collection[str] = (),
 ) -> tuple[list[FieldCandidate], list[RejectedField]]:
     """Split candidates into safe ones and SCALE_UNVERIFIED rejections.
 
@@ -345,8 +366,13 @@ def apply_scale_guard(
     A value is rejected when its scale is missing, ambiguous, outside its table, not the
     nearest preceding declaration among several distinct scales, or when it is read as
     unscaled from a table that has no declaration while the document declares scales elsewhere.
+
+    ``prose_scaled_paths`` names scaled fields whose figures quoted from running text must be
+    followed by a scale word ("$94.6 billion") that the candidate cites and uses; such a
+    figure is judged on that alone, and a figure with no scale word is rejected.
     """
     scale_paths = set(scale_field_paths)
+    prose_paths = set(prose_scaled_paths)
     if not scale_paths:
         return list(candidates), []
     pages = {page.page_num: page for page in parsed_doc.pages}
@@ -361,6 +387,30 @@ def apply_scale_guard(
             else CitationScope()
         )
         scale_ids = set(candidate.scale_citation.token_ids) if candidate.scale_citation else set()
+        if (
+            candidate.field_path in prose_paths
+            and candidate.status == "extracted"
+            and page is not None
+            and candidate.citation is not None
+        ):
+            cited = token_indexes(page, candidate.citation.token_ids)
+            if is_prose_citation(page, cited):
+                prose_problem = prose_scale_problem(
+                    page, cited, candidate.scale_factor, frozenset(scale_ids)
+                )
+                if prose_problem is None:
+                    safe.append(candidate)
+                else:
+                    rejected.append(
+                        RejectedField(
+                            field_path=candidate.field_path,
+                            proposed_value=candidate.value,
+                            proposed_citation=candidate.citation,
+                            reason_code=ReasonCode.SCALE_UNVERIFIED,
+                            reason_detail=f"Prose scale: {prose_problem}",
+                        )
+                    )
+                continue
         scale_citation_matches = candidate.scale_citation is not None and all(
             f"[{token_id}]" in scope.context for token_id in candidate.scale_citation.token_ids
         )

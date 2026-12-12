@@ -62,6 +62,13 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             consolidated_total=True,
             example="482500000.00",
             keywords=("total revenue", "total revenues", "net revenue", "net sales", "revenues"),
+            row_label_patterns=(r"(?:total |consolidated )?(?:net )?(?:revenues?|sales)",),
+            phrase_patterns=(
+                r"(?<!unearned )(?<!deferred )(?<!cost of )(?<!costs of )(?<!percent of )"
+                r"(?<!percentage of )(?<!portion of )(?<!recognized as )"
+                r"\brevenues?\b(?!-| backlog| sharing)",
+                r"\bnet sales\b",
+            ),
         ),
         FieldSpec(
             field_path="operating_income",
@@ -73,6 +80,15 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             consolidated_total=True,
             example="74125000.00",
             keywords=("operating income", "income from operations", "operating profit"),
+            row_label_patterns=(
+                r"(?:total |consolidated )?(?:operating income|income from operations"
+                r"|operating profit)(?:\s*/?\s*\(loss\))?",
+            ),
+            phrase_patterns=(
+                r"\boperating income\b",
+                r"\bincome from operations\b",
+                r"\boperating profit\b",
+            ),
         ),
         FieldSpec(
             field_path="cash_equivalents",
@@ -83,6 +99,11 @@ SEC_FILING_DOC_TYPE = DocTypeSpec(
             latest_period_only=True,
             example="34900000.00",
             keywords=("cash and cash equivalents",),
+            row_label_patterns=(
+                r"(?:total )?cash and (?:cash )?equivalents"
+                r"(?:,? (?:at )?end of (?:the )?(?:period|year))?",
+            ),
+            phrase_patterns=(r"\bcash and (?:cash )?equivalents\b",),
         ),
     ),
 )

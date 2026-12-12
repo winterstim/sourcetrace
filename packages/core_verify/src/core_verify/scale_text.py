@@ -30,12 +30,16 @@ _ZERO_RE = re.compile(
     re.IGNORECASE,
 )
 _EXCEPTION_RE = re.compile(r"\b(?:except|excluding|other\s+than)\b", re.IGNORECASE)
+# "(net income in millions and shares in thousands)": the second scale belongs to share rows.
+_COUNT_SUBJECT_RE = re.compile(
+    r"\b(?:shares?|units?|share\s+data|per[\s-]share(?:\s+data)?)\s*$", re.IGNORECASE
+)
 _EXPLICIT_UNITS_RE = re.compile(
     rf"\bin\s+(?:whole\s+)?(?:{_COUNTRY}\s+)?(?:dollars?|euros?|pounds?)\b"
     r"|\bactual\s+(?:dollars?|amounts?|euros?|pounds?)\b|\(\s*actual\s*\)|\bwhole\s+dollars?\b",
     re.IGNORECASE,
 )
-_FACTORS = {"thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
+SCALE_FACTORS = {"thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000}
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +47,8 @@ class ScaleMention:
     """One scale declaration found in text, as a character span and its factor.
 
     ``secondary`` marks a declaration that qualifies an exception inside a primary one, such
-    as "shares in thousands" in "(in millions, except shares in thousands)".
+    as "shares in thousands" in "(in millions, except shares in thousands)", or that names
+    counts rather than amounts, as in "(net income in millions and shares in thousands)".
     """
 
     start: int
@@ -53,7 +58,7 @@ class ScaleMention:
 
 
 def _factor_of(word: str) -> int:
-    return _FACTORS[word.casefold().rstrip("s")]
+    return SCALE_FACTORS[word.casefold().rstrip("s")]
 
 
 def find_scale_mentions(text: str) -> list[ScaleMention]:
@@ -71,7 +76,11 @@ def find_scale_mentions(text: str) -> list[ScaleMention]:
         before = text[max(0, start - 160) : start]
         cut = before.rfind("(")
         segment = before[cut + 1 :] if cut >= 0 else before
-        mentions.append(ScaleMention(start, end, factor, bool(_EXCEPTION_RE.search(segment))))
+        secondary = bool(
+            _EXCEPTION_RE.search(segment)
+            or _COUNT_SUBJECT_RE.search(text[max(0, start - 30) : start])
+        )
+        mentions.append(ScaleMention(start, end, factor, secondary))
         last_end = end
     return mentions
 

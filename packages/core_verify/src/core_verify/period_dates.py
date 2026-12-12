@@ -63,7 +63,7 @@ _COVER_STRICT_RE = re.compile(
     re.IGNORECASE,
 )
 _COVER_FORM_WINDOW = 1200
-_COVER_STRICT_PAGES = 2
+_COVER_STRICT_PAGES = 15
 _PROSE_FORM_RE = re.compile(
     r"\b(?:on|in|see|with|our|the|this)\s+form\s+10-?[qk]\w*(?:/a)?\s*,?\s*$", re.IGNORECASE
 )
