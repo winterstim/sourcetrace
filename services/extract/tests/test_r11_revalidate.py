@@ -105,11 +105,12 @@ def test_a_skipped_document_is_announced_as_a_workflow_warning() -> None:
             ),
             0,
         ),
+        # a high skip share only warns
         (
             _summary(
                 docs_checked=1, docs_skipped=1, values_total=10, values_checked=4, values_skipped=6
             ),
-            3,
+            0,
         ),
         # nothing was checked although values exist
         (_summary(docs_skipped=2, values_total=4, values_skipped=4), 3),
@@ -141,12 +142,29 @@ def test_the_cli_prints_the_warning_to_stderr_and_exits_three_when_nothing_was_c
 # --- the workflow keeps older source files between runs --------------------------------------
 
 
-def test_the_daily_pipeline_restores_older_source_files_before_revalidating() -> None:
+def test_the_daily_pipeline_restores_before_ingest_and_saves_right_after_it() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/daily-pipeline.yml").read_text())
     steps = workflow["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
-    cache = next(s for s in steps if str(s.get("uses", "")).startswith("actions/cache@"))
-    assert cache["with"]["path"] == "data/ingest_docs"
-    assert "github.run_id" in cache["with"]["key"]
-    assert cache["with"]["restore-keys"].strip().startswith("ingest-docs-")
-    assert steps.index(cache) < names.index("Ingest documents")
+    sha = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+    restore = next(s for s in steps if str(s.get("uses", "")).startswith("actions/cache/restore@"))
+    save = next(s for s in steps if str(s.get("uses", "")).startswith("actions/cache/save@"))
+    assert restore["uses"].split("@")[1].startswith(sha)
+    assert save["uses"].split("@")[1].startswith(sha)
+    assert not any(str(s.get("uses", "")).startswith("actions/cache@") for s in steps)
+    assert restore["with"]["path"] == save["with"]["path"] == "data/ingest_docs"
+    assert "github.run_id" in restore["with"]["key"]
+    assert restore["with"]["key"] == save["with"]["key"]
+    assert restore["with"]["restore-keys"].strip().startswith("ingest-docs-")
+    assert steps.index(restore) < names.index("Ingest documents")
+    assert steps.index(save) == names.index("Ingest documents") + 1
+    assert save["if"] == "always()"
+
+
+def test_a_high_skip_share_warns_and_names_it() -> None:
+    lines = revalidate_warnings(
+        _summary(
+            docs_checked=1, docs_skipped=3, values_total=10, values_checked=2, values_skipped=8
+        )
+    )
+    assert "More than half" in lines[0]

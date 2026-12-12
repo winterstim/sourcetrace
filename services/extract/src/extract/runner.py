@@ -580,13 +580,22 @@ def revalidate_verified(
             raise ValueError(f"limit must be non-negative, got {limit}")
         ids = ids[:limit]
     rejected_docs: list[tuple[str, str, str]] = []
-    documents = {d.doc_id: d for d in fetch_documents_by_ids(resolved, ids, rejected=rejected_docs)}
+    absent_docs: list[str] = []
+    documents = {
+        d.doc_id: d
+        for d in fetch_documents_by_ids(resolved, ids, rejected=rejected_docs, missing=absent_docs)
+    }
     summary = RevalidationSummary(dry_run=dry_run)
     summary.docs_failed += len(rejected_docs)
     summary.values_total = sum(len(stored[doc_id]) for doc_id in ids)
     for doc_id in ids:
         document = documents.get(doc_id)
         if document is None:
+            if doc_id in absent_docs:
+                # No document row, so no source to judge against: skipped like a missing file.
+                summary.docs_skipped += 1
+                summary.values_skipped += len(stored[doc_id])
+                logger.warning("extract_revalidate_document_skipped", doc_id=doc_id, error="no row")
             continue
         values = stored[doc_id]
         try:

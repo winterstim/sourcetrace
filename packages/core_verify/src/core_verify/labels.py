@@ -390,15 +390,28 @@ _TAIL_WHOLE_RE = re.compile(
 _TAIL_PERIOD_FILLER = frozenset(
     {
         *("in", "for", "at", "by", "within", "the", "year", "ended", "period", "of", "and"),
-        *("from", "than", "over", "to", "ago", "last", "prior", "previous", "same", "current"),
+        *("from", "than", "over", "to", "ago", "last", "prior", "previous", "current"),
         *("corresponding", "comparable", "preceding", "respectively", "ending", "then", "a"),
-        *("quarter", "quarters", "quarterly", "fiscal", "financial", "calendar", "full", "half"),
-        *("first", "second", "third", "fourth", "month", "months", "week", "weeks", "years"),
-        *("day", "days", "thirteen", "twelve", "fifty-two", "fifty-three", "three", "six", "nine"),
+        *("fiscal", "financial", "calendar", "full", "years"),
+        *("thirteen", "twelve", "fifty-two", "fifty-three", "three", "six", "nine"),
         *("thousand", "million", "billion", "trillion", "millions", "billions", "thousands"),
     }
 )
-_TAIL_NUMBER_RE = re.compile(r"^[$\u20ac\u00a3]?\(?\d[\d,.]*\)?%?$|^q[1-4]$|^fy\d{2,4}$")
+# A part of a year (quarter, half, month, week, day, "same period") is a scope of its own. It is
+# filler only as part of a whole period: "... of (fiscal) year / 2025", "... last year", or, in a
+# clause that opens like a period clause ("for the ..."), "... ended <date>".
+_TAIL_SUB_UNIT = r"(?:quarters?|quarterly|halves|half|months?|weeks?|days?|same period|q[1-4])"
+_TAIL_SUB_LEAD = r"(?:[\w$%.-]+\s+){0,3}?"
+# A year written as a date in the tail has already been taken out of it, so "of 2025" may be left
+# as a bare "of" at its end.
+_TAIL_SUB_OF_YEAR_RE = re.compile(
+    rf"\b{_TAIL_SUB_LEAD}{_TAIL_SUB_UNIT}\s+(?:"
+    r"of(?:(?=\s*$)|\s+(?:the\s+)?(?:(?:fiscal|financial|calendar|last|prior|previous)\s+)?"
+    r"(?:year\b|fiscal\b|financial\b|calendar\b|fy\d{2,4}|(?:19|20)\d{2}))"
+    r"|(?:last|prior|previous)\s+year)\b"
+)
+_TAIL_SUB_ENDED_RE = re.compile(rf"\b{_TAIL_SUB_LEAD}{_TAIL_SUB_UNIT}\s+(?:ended|ending)\b")
+_TAIL_NUMBER_RE = re.compile(r"^[$\u20ac\u00a3]?\(?\d[\d,.]*\)?%?$|^fy\d{2,4}$")
 # Words that name a part of the reporting entity, wherever they stand in the tail.
 _TAIL_PART_RE = re.compile(
     r"segments?\b|subsidiar|\bdivisions?\b|\bregions?\b|geograph"
@@ -432,7 +445,10 @@ def _tail_scope_problem(rest: str) -> str | None:
         return None
     if _TAIL_WHOLE_RE.match(clause):
         return None
-    if all(_is_period_word(word) for word in clause.split()):
+    whole = _TAIL_SUB_OF_YEAR_RE.sub(" ", clause)
+    if _PROSE_PERIOD_CLAUSE_RE.match(clause):
+        whole = _TAIL_SUB_ENDED_RE.sub(" ", whole)
+    if all(_is_period_word(word) for word in whole.split()):
         return None
     return f"the amount is limited by {clause!r} after it"
 

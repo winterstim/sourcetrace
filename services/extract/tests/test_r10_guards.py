@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from test_r7_guard_fixtures import _same, verified
+from test_r7_guard_fixtures import _FILLER, _same, verified
 
 from core_verify import (
     GUARD_VERSION,
@@ -18,8 +18,8 @@ from extract.doc_types.sec_filing import SEC_FILING_DOC_TYPE
 _Y = "for the year ended December 31, 2025"
 
 
-def test_guard_version_is_r10() -> None:
-    assert GUARD_VERSION == "2026.12.12-10"
+def test_guard_version_is_current() -> None:
+    assert GUARD_VERSION == "2026.12.12-11"
 
 
 # --- the first clause after the amount ------------------------------------------------------
@@ -116,7 +116,8 @@ def test_a_quarter_word_beside_fiscal_is_not_a_year(tmp_path: Path, caption: str
 def test_a_quarter_label_of_a_quarterly_report_verifies_the_current_column(
     tmp_path: Path,
 ) -> None:
-    body = _table("(in millions)", ("Q3 FY26", "Q3 FY25"))
+    note = "<p>Our fiscal year ended December 31, 2025.</p>"
+    body = note + _FILLER + _table("(in millions)", ("Q3 FY26", "Q3 FY25"))
     got = verified(tmp_path, body, form="10-Q", end="September 30, 2026")
     assert got == {("total_revenue", "900")}
 

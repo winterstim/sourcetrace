@@ -66,7 +66,9 @@ def test_a_value_is_rechecked_only_under_the_current_guard_version() -> None:
 def test_the_metrics_count_rechecked_and_other_values_apart() -> None:
     metrics = compute_metrics(_data())
     assert metrics.verified_values == 4
-    assert (metrics.rechecked_values, metrics.not_rechecked_values) == (2, 2)
+    # The metadata value is in none of the two groups; it is counted on its own.
+    assert (metrics.rechecked_values, metrics.not_rechecked_values) == (1, 2)
+    assert metrics.metadata_values == 1
 
 
 def test_the_workbook_has_a_rechecked_column_and_counts_both_groups() -> None:
@@ -76,8 +78,9 @@ def test_the_workbook_has_a_rechecked_column_and_counts_both_groups() -> None:
     column = facts.headers.index("rechecked")
     assert [row[column] for row in facts.rows] == ["yes", "no", "no", "n/a"]
     summary = {row[0]: row[1] for row in sheets["Executive_Summary"].rows}
-    assert summary["Values verified under the current rules"] == 2
+    assert summary["Values verified under the current rules"] == 1
     assert summary["Values not rechecked under the current rules"] == 2
+    assert summary["Values from SEC EDGAR metadata (not judged by the document rules)"] == 1
 
 
 def test_the_site_marks_a_value_that_was_not_rechecked(
@@ -127,3 +130,18 @@ def test_the_built_workbook_carries_the_column(
     headers = [c.value for c in sheet[1]]
     column = headers.index("rechecked")
     assert sorted(str(row[column].value) for row in sheet.iter_rows(min_row=2)) == ["no", "yes"]
+
+
+def test_the_site_headline_counts_metadata_values_apart(
+    report_settings: ReportSettings, seed: Seeder
+) -> None:
+    doc = seed.document("sec")
+    seed.value(doc, "invoice.total", "1", guard=GUARD_VERSION)
+    seed.metadata_value(doc, "cik", "0000900001")
+    build_report(report_settings, target="html")
+    site = report_settings.dist_dir / "site"
+    index = (site / "index.html").read_text()
+    assert "<strong>1</strong> <span>values verified under the current rules" in index
+    assert "<strong>1</strong> <span>values taken from SEC EDGAR metadata" in index
+    metrics = json.loads((site / "data" / "metrics.json").read_text())
+    assert (metrics["rechecked_values"], metrics["metadata_values"]) == (1, 1)

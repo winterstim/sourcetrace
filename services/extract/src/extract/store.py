@@ -155,8 +155,12 @@ def fetch_documents_by_ids(
     doc_ids: Sequence[str],
     *,
     rejected: list[tuple[str, str, str]] | None = None,
+    missing: list[str] | None = None,
 ) -> list[DocumentInput]:
-    """Fetch read-only document rows from ingest_docs.documents for the requested doc_ids."""
+    """Fetch read-only document rows from ingest_docs.documents for the requested doc_ids.
+
+    With ``missing`` given, ids that have no row are appended to it instead of raising.
+    """
     if not doc_ids:
         return []
     requested = list(dict.fromkeys(doc_ids))
@@ -195,9 +199,11 @@ def fetch_documents_by_ids(
             rejected.append((doc_id, str(row[1]), str(exc)))
             failed_ids.add(doc_id)
 
-    missing = [doc_id for doc_id in requested if doc_id not in by_id and doc_id not in failed_ids]
-    if missing:
-        raise ValueError(f"Requested doc_id(s) not found in ingest_docs.documents: {missing}")
+    absent = [doc_id for doc_id in requested if doc_id not in by_id and doc_id not in failed_ids]
+    if absent and missing is not None:
+        missing.extend(absent)
+    elif absent:
+        raise ValueError(f"Requested doc_id(s) not found in ingest_docs.documents: {absent}")
 
     return [by_id[doc_id] for doc_id in requested if doc_id in by_id]
 

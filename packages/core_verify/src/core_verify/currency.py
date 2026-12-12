@@ -197,15 +197,17 @@ _ISO_CONTEXT = frozenset(
 )  # fmt: skip
 _ISO_RE = re.compile(r"(?<![A-Za-z])[A-Z]{3}(?![A-Za-z])")
 _CODE = r"(?<![A-Za-z])([A-Z]{3})(?![A-Za-z])"
-# A code named as the currency of a caption or note: after "in", "of", "and", "(" or a colon, or
-# before the unit it measures ("PLN millions", "SAR)").
+# A code that is also a plain word or a ticker names a currency only beside a money or unit word:
+# after "amounts", "denominated", "presented in" and the like, after "in" when the code ends the
+# phrase or is followed by a unit ("in PLN millions"), or before a unit ("PLN millions"). A bare
+# "(NIO)" after a name, or "in PHP software", is not money.
+_UNIT = r"(?i:millions?|thousands?|billions?|000s?|bn|m)\b"
 _CONTEXT_BEFORE_RE = re.compile(
-    r"(?:\b(?i:in|of|and|or|amounts?|figures?|presented in|stated in|expressed in|reported in)"
-    r"\s+|[(\[:]\s*)" + _CODE
+    r"\b(?i:amounts?|denominated|(?:presented|stated|expressed|reported|denominated)\s+in)\s+"
+    + _CODE
 )
-_CONTEXT_AFTER_RE = re.compile(
-    _CODE + r"\s*(?:[)\]]|(?i:in\b|millions?\b|thousands?\b|billions?\b|000s?\b|bn\b|m\b))"
-)
+_CONTEXT_IN_RE = re.compile(r"\b(?i:in)\s+" + _CODE + r"(?=\s*(?:$|[.,;:)\]]|" + _UNIT + "))")
+_CONTEXT_AFTER_RE = re.compile(_CODE + r"\s*(?:(?i:in)\s+" + _UNIT + "|" + _UNIT + ")")
 _ISO_BEFORE_NUMBER_RE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s?[$€£¥]?\s?\(?\d")
 _ISO_AFTER_NUMBER_RE = re.compile(
     r"\d\)?\s?(?:[mbk]n?|million|billion|thousand)?\s?([A-Z]{3})(?![A-Za-z])"
@@ -229,20 +231,24 @@ def currencies_named(text: str, *, names: bool = True, iso: str = "any") -> set[
     for pattern, codes in _NAMES if names else ():
         if re.search(pattern, lowered):
             found |= codes
+    plain: list[str] = []
+    named: list[str] = []
     if iso == "any":
-        written = [c for c in _ISO_RE.findall(text) if c in _ISO]
-        written += _in_context(text, _CONTEXT_BEFORE_RE, _CONTEXT_AFTER_RE)
+        plain = [c for c in _ISO_RE.findall(text) if c in _ISO]
+        named = _in_context(text, _CONTEXT_BEFORE_RE, _CONTEXT_IN_RE, _CONTEXT_AFTER_RE)
     elif iso == "label":
-        written = _in_context(text, _LABEL_BEFORE_RE, _CONTEXT_AFTER_RE)
+        plain = _LABEL_BEFORE_RE.findall(text)
+        named = _in_context(text, _CONTEXT_BEFORE_RE, _CONTEXT_AFTER_RE)
     elif iso == "adjacent":
-        written = [
+        plain = [
             *_ISO_BEFORE_NUMBER_RE.findall(text),
             *_ISO_AFTER_NUMBER_RE.findall(text),
         ]
-    else:
-        written = []
-    for code in written:
-        if code in _ISO or (code in _ISO_CONTEXT and iso in ("any", "label")):
+    for code in plain:
+        if code in _ISO:
+            found.add("CNY" if code == "RMB" else code)
+    for code in named:
+        if code in _ISO or code in _ISO_CONTEXT:
             found.add("CNY" if code == "RMB" else code)
     return found
 
@@ -266,8 +272,6 @@ def _label_cell_currencies(label: str) -> set[str]:
     found = currencies_named(label, names=False, iso="label")
     for inner in _BRACKETED_RE.findall(label):
         found |= currencies_named(inner, names=True, iso="none")
-        if re.fullmatch(r"[A-Z]{3}", inner.strip()) and inner.strip() in _ISO_CONTEXT:
-            found.add(inner.strip())
     return found
 
 

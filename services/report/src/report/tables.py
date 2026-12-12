@@ -198,6 +198,8 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
     value_i = FACTS_HEADERS.index("value_count")
     rechecked_i = FACTS_HEADERS.index("rechecked")
     n_not_rechecked = sum(1 for row in facts_rows if row[value_i] == 1 and row[rechecked_i] == "no")
+    n_current = sum(1 for row in facts_rows if row[value_i] == 1 and row[rechecked_i] == "yes")
+    n_metadata = sum(1 for row in facts_rows if row[value_i] == 1 and row[rechecked_i] == "n/a")
     pages = [row[page_i] for row in document_rows]
     n_paged = sum(1 for page in pages if isinstance(page, int) and page >= 1)
     n_exact = sum(1 for row in document_rows if row[highlight_i] == "exact")
@@ -268,13 +270,18 @@ def build_sheets(data: ReportData, site_base_url: str) -> list[Sheet]:
         ),
         (
             "Values verified under the current rules",
-            n_values - n_not_rechecked,
-            Formula(f'=COUNTIFS({facts_col["value_count"]},1,{facts_col["rechecked"]},"<>no")'),
+            n_current,
+            Formula(f'=COUNTIFS({facts_col["value_count"]},1,{facts_col["rechecked"]},"yes")'),
         ),
         (
             "Values not rechecked under the current rules",
             n_not_rechecked,
             Formula(f'=COUNTIFS({facts_col["value_count"]},1,{facts_col["rechecked"]},"no")'),
+        ),
+        (
+            "Values from SEC EDGAR metadata (not judged by the document rules)",
+            n_metadata,
+            Formula(f'=COUNTIFS({facts_col["value_count"]},1,{facts_col["rechecked"]},"n/a")'),
         ),
     ]
     if has_bench:

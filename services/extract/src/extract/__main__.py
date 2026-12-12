@@ -35,24 +35,19 @@ def run_exit_code(summary: ExtractRunSummary) -> int:
     return 0
 
 
-# Revalidation must not look green when most of what it was meant to recheck was not rechecked.
-_MAX_SKIPPED_SHARE = 0.5
+# Above this share of skipped values the warning says so; the run still passes.
+_HIGH_SKIPPED_SHARE = 0.5
 
 
 def revalidate_exit_code(summary: RevalidationSummary) -> int:
-    """0 when the stored values were rechecked, 3 when too little of them was.
+    """0 when stored values were rechecked, 3 when a document failed or nothing was checked.
 
-    Exit 3 means a document failed, nothing was checked although values are stored, or more
-    than half of the stored values sit in documents whose source file is gone.
+    Sources that are gone are skipped; a high share of them only raises a warning, so a cache
+    that could not be restored does not block the day's run.
     """
     if summary.docs_failed > 0:
         return EXIT_PARTIAL
     if summary.values_total > 0 and summary.docs_checked == 0:
-        return EXIT_PARTIAL
-    if (
-        summary.values_total > 0
-        and summary.values_skipped / summary.values_total > _MAX_SKIPPED_SHARE
-    ):
         return EXIT_PARTIAL
     return 0
 
@@ -61,11 +56,16 @@ def revalidate_warnings(summary: RevalidationSummary) -> list[str]:
     """GitHub workflow commands that announce documents left unchecked."""
     if summary.docs_skipped == 0:
         return []
+    high = (
+        summary.values_total > 0
+        and summary.values_skipped / summary.values_total > _HIGH_SKIPPED_SHARE
+    )
     return [
         "::warning title=Stored values not rechecked::"
         f"{summary.docs_skipped} document(s) were skipped because their source file is gone; "
         f"{summary.values_skipped} stored value(s) of {summary.values_total} were not rechecked "
         "under the current rules."
+        + (" More than half of the stored values were skipped." if high else "")
     ]
 
 

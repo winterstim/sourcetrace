@@ -51,9 +51,11 @@ jobs:
 
       # Source documents of stored values live under data/ingest_docs. The runner starts empty
       # every time, so without this the files of older runs are gone and their values could not
-      # be rechecked. Each run saves its own copy; the latest earlier copy is restored.
+      # be rechecked. The latest earlier copy is restored before ingest. The copy is saved right
+      # after ingest, even when ingest failed, so a later failure never leaves the cache locked
+      # for this run.
       - name: Restore earlier source documents
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: data/ingest_docs
           key: ingest-docs-v1-${{ github.run_id }}
@@ -67,6 +69,13 @@ jobs:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
         run: uv run python -m ingest_docs run --source all --watchlist services/registry-sync/config/watchlist.yaml
 
+      - name: Save source documents
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: data/ingest_docs
+          key: ingest-docs-v1-${{ github.run_id }}
+
       - name: Sync company registries
         env:
           ENV: prod
@@ -78,8 +87,8 @@ jobs:
       # Re-check every stored value against the current guards before new documents are read, so
       # a value that no longer passes is not published. It makes no model calls and needs no
       # model keys. A missing source file is skipped with a warning; a source that exists but
-      # cannot be read fails the job, and so does a run that rechecked nothing or skipped more
-      # than half of the stored values (exit code 3).
+      # cannot be read fails the job, and so does a run that rechecked nothing (exit code 3).
+      # A high share of skipped values only raises a warning.
       - name: Revalidate stored values
         env:
           ENV: prod

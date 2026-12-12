@@ -402,18 +402,43 @@ _NOT_HEADING_WORDS = frozenset(
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z'\u2019-]*")
 
 
+_NOTE_START_RE = re.compile(
+    r"^\(|^(?:unaudited|audited|restated|amounts?|figures?|dollars?|in\s+(?:millions|thousands|"
+    r"billions)|expressed|presented|stated|except|all\s+(?:amounts|figures)|usd|\$)\b",
+    re.IGNORECASE,
+)
+_HEADING_WORDS = frozenset(
+    {*("for", "the", "year", "years", "fiscal", "financial", "calendar", "month", "months"),
+     *("week", "weeks", "quarter", "three", "six", "nine", "twelve", "thirteen", "ended"),
+     *("ending", "as", "of", "and", "period", "at", "to", "through", "full")}
+)  # fmt: skip
+
+
 def _is_note(sentence: str) -> bool:
-    """A few words that name no period, such as "(Unaudited)" or "Amounts in millions"."""
+    """A few words that name no period and read as a note, such as "(Unaudited)" or "Amounts in
+    millions"; a following full sentence ("See the Quarterly Results Below.") is not one."""
+    stripped = sentence.strip()
     return (
-        len(sentence.split()) <= _CAPTION_NOTE_WORDS
-        and _CAPTION_KEYWORD_RE.search(sentence) is None
+        len(stripped.split()) <= _CAPTION_NOTE_WORDS
+        and _CAPTION_KEYWORD_RE.search(stripped) is None
+        and _NOTE_START_RE.match(stripped) is not None
     )
 
 
 def _is_heading(sentence: str) -> bool:
-    """Whether a sentence is a title ("Three Months Ended September 30, 2025"), not a statement."""
+    """Whether a sentence is a title, not a statement: "Three Months Ended September 30, 2025", or
+    a period heading in sentence case, "For the year ended December 31, 2024"."""
     words = [w for w in _WORD_RE.findall(sentence) if w.casefold() not in _NOT_HEADING_WORDS]
-    return bool(words) and all(w[0].isupper() for w in words)
+    if bool(words) and all(w[0].isupper() for w in words):
+        return True
+    dates = scan_dates(sentence)
+    if not dates:
+        return False
+    rest = sentence
+    for start, end, _ in reversed(dates):
+        rest = f"{rest[:start]} {rest[end:]}"
+    leftovers = [w.casefold() for w in re.findall(r"[A-Za-z]+", rest)]
+    return bool(leftovers) and all(w in _HEADING_WORDS for w in leftovers)
 
 
 def _nearest_caption(text: str) -> str:
@@ -712,14 +737,21 @@ def _fiscal_quarter_is_current(
 ) -> bool:
     """Whether a quarter label ("Q3 FY26") names the quarter that ends the report.
 
-    The fiscal year is named by the calendar year it ends in. With the month the fiscal year
-    ends in, the label is read directly. Without it, the label is accepted when some fiscal year
-    end makes it end on the report date and puts every other quarter label of the table at or
-    before that date. A quarterly report never covers a fourth quarter.
+    The fiscal year is named by the calendar year it ends in. The label is read only when the
+    month the fiscal year ends in is known; otherwise it is not accepted. Every other quarter
+    label of the table must end at or before the report date. A quarterly report never covers a
+    fourth quarter.
     """
     quarter, year = label
-    if quarter == 4:
+    if quarter == 4 or year_end_month is None:
         return False
+    if not ends_in(period_end, *fiscal_quarter_end(quarter, year, year_end_month)):
+        return False
+    return all(
+        fiscal_quarter_end(q, y, year_end_month) <= (period_end.year, period_end.month)
+        or ends_in(period_end, *fiscal_quarter_end(q, y, year_end_month))
+        for q, y in siblings
+    )
     candidates = [year_end_month] if year_end_month is not None else list(range(1, 13))
     for month in candidates:
         if not ends_in(period_end, *fiscal_quarter_end(quarter, year, month)):

@@ -53,11 +53,14 @@ def compute_metrics(data: ReportData) -> SiteMetrics:
         if row.conservation_verified and row.source_rows == row.loaded_rows + row.quarantined_rows
     )
     extractions = {fact.extraction_id for fact in data.facts}
-    current = {fact.extraction_id for fact in data.facts if fact.rechecked}
+    # Values from registry metadata are not judged by the document rules, so they are counted
+    # apart and never as "verified under the current rules".
+    documents = {fact.extraction_id for fact in data.facts if not fact.from_metadata}
+    current = {fact.extraction_id for fact in data.facts if fact.rechecked} & documents
     return SiteMetrics(
         verified_values=len(extractions),
         rechecked_values=len(current),
-        not_rechecked_values=len(extractions - current),
+        not_rechecked_values=len(documents - current),
         documents=len({fact.doc_id for fact in data.facts}),
         citations=cited,
         metadata_values=sum(1 for fact in data.facts if fact.from_metadata),
