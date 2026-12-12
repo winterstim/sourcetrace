@@ -64,15 +64,24 @@ def test_agreeing_values_across_chunks_still_verify_from_the_earliest() -> None:
     assert [v.page_num for v in verified] == [3] and not rejected
 
 
-def test_earlier_rejected_different_value_is_a_conflict() -> None:
+def test_earlier_rejected_different_value_does_not_block_a_verified_one() -> None:
     results = [
         ChunkResult(1, (), (_proposal("rev", "411.2"),)),
         ChunkResult(2, (_money("rev", 9, "482.5", 48_250),), ()),
     ]
     verified, rejected = merge_chunk_results(results)
-    assert not verified
-    assert rejected[0].reason_code == ReasonCode.SCHEMA_INVALID
-    assert "earlier chunk proposed '411.2'" in rejected[0].reason_detail
+    assert [v.value_raw for v in verified] == ["482.5"] and not rejected
+
+
+def test_two_verified_values_still_conflict_despite_a_rejected_proposal() -> None:
+    results = [
+        ChunkResult(1, (), (_proposal("rev", "411.2"),)),
+        ChunkResult(2, (_money("rev", 9, "482.5", 48_250),), ()),
+        ChunkResult(3, (_money("rev", 11, "500.0", 50_000),), ()),
+    ]
+    verified, rejected = merge_chunk_results(results)
+    assert not verified and rejected[0].reason_code == ReasonCode.SCHEMA_INVALID
+    assert "Conflicting verified values" in rejected[0].reason_detail
 
 
 def test_earlier_rejection_of_the_same_value_is_not_a_conflict() -> None:

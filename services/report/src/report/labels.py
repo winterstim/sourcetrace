@@ -38,6 +38,7 @@ REASON_LABELS = {
     "LLM_REFUSED": "The model declined to answer",
     "LLM_ERROR": "The model service failed",
     "SCHEMA_INVALID": "The answer did not fit the expected form",
+    "CITATION_STALE": "The stored location no longer matches the page; to be extracted again",
     "PARSE_ERROR": "The row could not be read",
     "MISSING_REQUIRED_FIELD": "A required column was empty",
     "INVALID_DATE": "The date was not valid",

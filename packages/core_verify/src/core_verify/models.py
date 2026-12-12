@@ -40,6 +40,7 @@ class ReasonCode(StrEnum):
     LLM_REFUSED = "LLM_REFUSED"
     LLM_ERROR = "LLM_ERROR"
     SCHEMA_INVALID = "SCHEMA_INVALID"
+    CITATION_STALE = "CITATION_STALE"
 
 
 def _validate_bbox_norm(bbox: BBoxNorm) -> BBoxNorm:

@@ -35,6 +35,7 @@ def test_contract_reason_codes_match_spec() -> None:
         "LLM_REFUSED",
         "LLM_ERROR",
         "SCHEMA_INVALID",
+        "CITATION_STALE",
     }
     actual = {code.value for code in ReasonCode}
     assert actual == expected

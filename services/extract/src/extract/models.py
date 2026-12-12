@@ -26,6 +26,7 @@ _REASON_PRIORITY: dict[ReasonCode, int] = {
     ReasonCode.NO_CITATION: 3,
     ReasonCode.DATE_AMBIGUOUS: 3,
     ReasonCode.OCR_LOW_CONFIDENCE: 3,
+    ReasonCode.CITATION_STALE: 4,
     ReasonCode.LLM_REFUSED: 4,
 }
 
@@ -236,6 +237,7 @@ class RevalidationSummary:
     values_checked: int = 0
     values_kept: int = 0
     values_demoted: int = 0
+    values_stale: int = 0
     demoted_by_reason: dict[str, int] = field(default_factory=dict)
     dry_run: bool = False
 

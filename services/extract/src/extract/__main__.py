@@ -188,6 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "values_checked": result.values_checked,
                     "values_kept": result.values_kept,
                     "values_demoted": result.values_demoted,
+                    "values_stale": result.values_stale,
                     "demoted_by_reason": result.demoted_by_reason,
                     "dry_run": result.dry_run,
                 },

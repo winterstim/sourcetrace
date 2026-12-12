@@ -117,6 +117,82 @@ def _named_around(page: ParsedPage, cited: list[int]) -> set[str]:
     return set()
 
 
+_SYMBOL_CODES = {
+    "US$": "USD",
+    "USD$": "USD",
+    "$USD": "USD",
+    "$US": "USD",
+    "USDOLLAR": "USD",
+    "USDOLLARS": "USD",
+    "UNITEDSTATESDOLLAR": "USD",
+    "UNITEDSTATESDOLLARS": "USD",
+    "€": "EUR",
+    "EUR€": "EUR",
+    "€EUR": "EUR",
+    "EURO": "EUR",
+    "EUROS": "EUR",
+    "£": "GBP",
+    "GBP£": "GBP",
+    "£GBP": "GBP",
+    "₹": "INR",
+    "₩": "KRW",
+    "₽": "RUB",
+    "₪": "ILS",
+    "JP¥": "JPY",
+    "CN¥": "CNY",
+    "C$": "CAD",
+    "CA$": "CAD",
+    "CAD$": "CAD",
+    "A$": "AUD",
+    "AU$": "AUD",
+    "AUD$": "AUD",
+    "HK$": "HKD",
+    "NZ$": "NZD",
+    "S$": "SGD",
+}
+
+
+def _is_iso_shaped(text: str) -> bool:
+    return len(text) == 3 and text.isascii() and text.isalpha()
+
+
+def normalize_currency_symbols(
+    parsed_doc: ParsedDocument, candidates: list[FieldCandidate]
+) -> list[FieldCandidate]:
+    """Replace a currency written as a symbol ("US$", "EUR") by its ISO 4217 code.
+
+    The map is fixed. The plain dollar sign names no single currency: it becomes USD only
+    when the document itself names US dollars (code, "US$" or "U.S. dollars") and nothing
+    around the cited figure names another currency. A symbol that stays ambiguous (the yen
+    sign, a bare dollar sign without that evidence) is left as written and then fails schema
+    validation. Codes that are already three letters are never touched.
+    """
+    pages = {page.page_num: page for page in parsed_doc.pages}
+    doc_names_usd: bool | None = None
+    out: list[FieldCandidate] = []
+    for candidate in candidates:
+        raw = candidate.currency
+        if raw is None or _is_iso_shaped(raw.strip()):
+            out.append(candidate)
+            continue
+        key = re.sub(r"[\s.]", "", raw).upper()
+        code = _SYMBOL_CODES.get(key)
+        if key == "$" and candidate.citation is not None:
+            page = pages.get(candidate.citation.page_num)
+            cited = token_indexes(page, candidate.citation.token_ids) if page else []
+            if page is not None and cited:
+                if doc_names_usd is None:
+                    doc_names_usd = "USD" in currencies_named(
+                        " ".join(p.text for p in parsed_doc.pages)
+                    )
+                if doc_names_usd and _named_around(page, cited) <= {"USD"}:
+                    code = "USD"
+        if code is not None:
+            candidate = candidate.model_copy(update={"currency": code})
+        out.append(candidate)
+    return out
+
+
 def apply_currency_guard(
     parsed_doc: ParsedDocument,
     candidates: list[FieldCandidate],

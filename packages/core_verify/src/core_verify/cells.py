@@ -17,6 +17,7 @@ from core_verify.models import (
     ParsedPage,
     ReasonCode,
     RejectedField,
+    TokenCitation,
 )
 from core_verify.periods import text_only_heading
 from core_verify.prose import has_digit, token_indexes
@@ -149,6 +150,62 @@ def cell_problem(page: ParsedPage, token_ids: list[str], *, amount: bool) -> str
     if amount:
         return percent_problem(page, cell)
     return None
+
+
+def trim_row_label_citations(
+    parsed_doc: ParsedDocument, candidates: list[FieldCandidate]
+) -> list[FieldCandidate]:
+    """Cut a citation that also cites its row's label down to the figure.
+
+    A model may cite "Cash and cash equivalents $ 55,783": the label of the row and the cell.
+    When the citation holds the digits of exactly one cell and every other cited token is a
+    currency sign or part of the first cell of that same row (its label), the label tokens are
+    dropped and the quote becomes the remaining text. The cell is then held to every guard as
+    if it had been cited alone, so a label that carries digits, a second number or a token of
+    any other cell leaves the citation as it was.
+    """
+    pages = {page.page_num: page for page in parsed_doc.pages}
+    out: list[FieldCandidate] = []
+    for candidate in candidates:
+        citation = candidate.citation
+        page = pages.get(citation.page_num) if citation is not None else None
+        if (
+            citation is None
+            or page is None
+            or candidate.status != "extracted"
+            or candidate.value_type not in ("number", "currency")
+            or page.table_layouts is None
+        ):
+            out.append(candidate)
+            continue
+        cited = token_indexes(page, citation.token_ids)
+        numeric = [i for i in cited if has_digit(page.tokens[i].text)]
+        cells = {_cell_of(page, i) for i in numeric}
+        if len(cited) != len(set(citation.token_ids)) or len(cells) != 1:
+            out.append(candidate)
+            continue
+        (cell,) = cells
+        if cell is None or cell[2] == 0:
+            out.append(candidate)
+            continue
+        t, row_i, _cell_i = cell
+        label_lo, label_hi, _c, _s = page.table_layouts[t].cells[row_i][0]
+        label = {i for i in cited if label_lo <= i < label_hi}
+        lo, hi, _c, _s = page.table_layouts[t].cells[row_i][cell[2]]
+        extras = [i for i in cited if not lo <= i < hi]
+        if not label or any(
+            i not in label and not _CURRENCY_ONLY_RE.match(page.tokens[i].text) for i in extras
+        ):
+            out.append(candidate)
+            continue
+        kept = [i for i in cited if i not in label]
+        trimmed = TokenCitation(
+            page_num=citation.page_num,
+            token_ids=[page.tokens[i].token_id for i in kept],
+            source_quote=" ".join(page.tokens[i].text for i in kept),
+        )
+        out.append(candidate.model_copy(update={"citation": trimmed}))
+    return out
 
 
 def apply_cell_guard(

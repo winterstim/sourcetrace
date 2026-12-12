@@ -354,6 +354,31 @@ def test_revalidate_demotes_values_the_current_guards_reject_and_stamps_the_rest
     assert _db(clean_extract_env, "SELECT COUNT(*) FROM extract.citations") == [(0,)]
 
 
+def test_revalidate_marks_a_citation_that_lost_its_tokens_stale_not_mismatched(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+) -> None:
+    doc = _seed_real_doc(clean_extract_env, seed_docs)
+    _completed_run(clean_extract_env, doc, guard="old")
+    # A parser change renumbered the tokens: the stored ids now name other words.
+    _db(clean_extract_env, "UPDATE extract.citations SET token_ids = ARRAY['p1_t0003']")
+    result = revalidate_verified(settings=clean_extract_env)
+    assert (result.values_stale, result.values_demoted, result.demoted_by_reason) == (1, 0, {})
+    verified, queued = _state(clean_extract_env)
+    assert verified == [] and queued == [("vendor_name", "CITATION_STALE")]
+
+
+def test_revalidate_marks_ids_that_no_longer_exist_stale(
+    clean_extract_env: ExtractSettings,
+    seed_docs: Callable[[list[DocumentInput]], None],
+) -> None:
+    doc = _seed_real_doc(clean_extract_env, seed_docs)
+    _completed_run(clean_extract_env, doc, guard="old")
+    _db(clean_extract_env, "UPDATE extract.citations SET token_ids = ARRAY['p1_t9999']")
+    result = revalidate_verified(settings=clean_extract_env, dry_run=True)
+    assert (result.values_stale, result.values_demoted, result.values_kept) == (1, 0, 0)
+
+
 def test_revalidate_cli_reports_and_exits_zero(
     clean_extract_env: ExtractSettings,
     seed_docs: Callable[[list[DocumentInput]], None],

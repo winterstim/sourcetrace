@@ -1,4 +1,5 @@
 import time
+import unicodedata
 from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -519,6 +520,39 @@ def _stored_candidate(parsed_doc: ParsedDocument, value: StoredVerifiedValue) ->
     )
 
 
+def _normalized_words(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).split()).casefold()
+
+
+def stale_citation_detail(parsed_doc: ParsedDocument, value: StoredVerifiedValue) -> str | None:
+    """Why a stored citation no longer points at its words in the document as parsed now.
+
+    A change of the parser can renumber tokens, so ids stored earlier name nothing or other
+    words. The stored quote was checked against the cited tokens when the value was verified;
+    when the tokens now under the ids neither contain the quote nor sit inside it, the citation
+    is lost, which says nothing about whether the value is right.
+    """
+    if value.page_num is None:
+        return None
+    page = next((p for p in parsed_doc.pages if p.page_num == value.page_num), None)
+    if page is None:
+        return f"page {value.page_num} is no longer in the document"
+    by_id = {t.token_id: t for t in page.tokens}
+    cited = [by_id[t] for t in dict.fromkeys(value.token_ids) if t in by_id]
+    if not value.token_ids or len(cited) != len(set(value.token_ids)):
+        return f"cited token ids are no longer on page {value.page_num}"
+    quote = _normalized_words(value.source_quote or "")
+    if not quote:
+        return None
+    spaced = _normalized_words(" ".join(t.text for t in cited))
+    compact = spaced.replace(" ", "")
+    if quote in spaced or quote.replace(" ", "") in compact:
+        return None
+    if spaced in quote or (compact and compact in quote.replace(" ", "")):
+        return None
+    return f"the words now under the cited ids ({spaced[:60]!r}) are not the stored quote"
+
+
 def revalidate_verified(
     *,
     settings: ExtractSettings | None = None,
@@ -532,7 +566,10 @@ def revalidate_verified(
     Every document-sourced verified value is rebuilt as a candidate from its stored citation
     and checked against the document under the current guards. Values that fail are removed
     from the verified set and queued for review with the guard's reason; values that pass are
-    stamped with the current guard version. With ``dry_run`` nothing is written.
+    stamped with the current guard version. A value whose stored citation no longer points at
+    its words (the parser numbers tokens differently now) is not judged: it is queued with
+    CITATION_STALE to be extracted again, and counted apart from guard failures. With
+    ``dry_run`` nothing is written.
     """
     resolved = settings if settings is not None else ExtractSettings()
     logger = configure_logging("extract", resolved)
@@ -560,7 +597,14 @@ def revalidate_verified(
                 cache_dir=resolved.pages_cache_dir(),
                 html_page_max_chars=resolved.extract_html_page_max_chars,
             )
-            with_citation = [v for v in values if v.page_num is not None]
+            stale = {
+                v.extraction_id: detail
+                for v in values
+                if (detail := stale_citation_detail(parsed_doc, v)) is not None
+            }
+            with_citation = [
+                v for v in values if v.page_num is not None and v.extraction_id not in stale
+            ]
             record_end, record_form = record_period(document)
             report = verify_extraction_with_scale_guard(
                 parsed_doc,
@@ -584,7 +628,11 @@ def revalidate_verified(
         demoted: list[tuple[StoredVerifiedValue, ReviewQueueItem]] = []
         for value in values:
             rejection = verdicts.get(value.field_path)
-            if value.page_num is None:
+            if value.extraction_id in stale:
+                code = ReasonCode.CITATION_STALE
+                detail = stale[value.extraction_id]
+                citation = _stored_candidate(parsed_doc, value).citation
+            elif value.page_num is None:
                 code, detail, citation = (
                     ReasonCode.NO_CITATION,
                     "Stored value has no citation",
@@ -606,17 +654,24 @@ def revalidate_verified(
                         proposed_value=value.value_raw,
                         proposed_citation=citation,
                         reason_code=code,
-                        reason_detail=f"Revalidated under newer guards: {detail}"[
-                            :_MAX_ERROR_DETAIL_LEN
-                        ],
+                        reason_detail=(
+                            f"Stored citation is stale after a parser change: {detail}"
+                            if code == ReasonCode.CITATION_STALE
+                            else f"Revalidated under newer guards: {detail}"
+                        )[:_MAX_ERROR_DETAIL_LEN],
                         priority=reason_priority(code),
                     ),
                 )
             )
-            summary.demoted_by_reason[code.value] = summary.demoted_by_reason.get(code.value, 0) + 1
+            if code == ReasonCode.CITATION_STALE:
+                summary.values_stale += 1
+            else:
+                summary.values_demoted += 1
+                summary.demoted_by_reason[code.value] = (
+                    summary.demoted_by_reason.get(code.value, 0) + 1
+                )
         summary.values_checked += len(values)
         summary.values_kept += len(kept)
-        summary.values_demoted += len(demoted)
         if not dry_run:
             apply_revalidation(
                 resolved,

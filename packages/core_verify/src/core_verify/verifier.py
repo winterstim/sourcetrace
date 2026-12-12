@@ -8,8 +8,8 @@ from typing import Literal
 
 from rapidfuzz import fuzz
 
-from core_verify.cells import apply_cell_guard
-from core_verify.currency import apply_currency_guard
+from core_verify.cells import apply_cell_guard, trim_row_label_citations
+from core_verify.currency import apply_currency_guard, normalize_currency_symbols
 from core_verify.labels import FieldLabels, apply_label_guard
 from core_verify.models import (
     VALID_VALUE_TYPES,
@@ -724,12 +724,21 @@ def _verify_candidate(
     )
 
 
+def prepare_candidates(
+    parsed_doc: ParsedDocument, candidates: list[FieldCandidate]
+) -> list[FieldCandidate]:
+    """Put candidates in canonical form before any guard: ISO currency codes and citations
+    that name the figure's cell and nothing but its row label."""
+    return trim_row_label_citations(parsed_doc, normalize_currency_symbols(parsed_doc, candidates))
+
+
 def verify_extraction(
     parsed_doc: ParsedDocument,
     candidates: list[FieldCandidate],
     locale_hint: str | None = None,
 ) -> VerificationReport:
     """Deterministically verify extracted field candidates against parsed document tokens."""
+    candidates = prepare_candidates(parsed_doc, candidates)
     pages_by_num = {page.page_num: page for page in parsed_doc.pages}
     tokens_by_page = {
         page.page_num: {token.token_id: token for token in page.tokens} for page in parsed_doc.pages
@@ -793,6 +802,7 @@ def verify_extraction_with_scale_guard(
     must be the whole of one cell, with its sign, and not a percentage.
     """
     labels = field_labels or {}
+    candidates = prepare_candidates(parsed_doc, candidates)
     safe, scale_rejected = apply_scale_guard(
         parsed_doc,
         candidates,
