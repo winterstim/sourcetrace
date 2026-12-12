@@ -116,14 +116,12 @@ jobs:
         env:
           ENV: prod
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
-          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'google' }}
-          EXTRACT_MODEL: ${{ vars.EXTRACT_MODEL || 'gemini-3.1-flash-lite' }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'google' }}
+          LLM_MODEL: ${{ vars.LLM_MODEL || 'gemini-3.1-flash-lite' }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
           EXTRACT_REQUESTS_PER_MINUTE: "9"
           EXTRACT_RETRY_MAX_TOTAL_WAIT_S: "300"
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          MUSE_API_KEY: ${{ secrets.MUSE_API_KEY }}
-          MUSE_BASE_URL: https://api.meta.ai/v1
-          MUSE_MODEL: ${{ vars.MUSE_MODEL }}
         # Exit codes: 0 all documents done, 1 run failed, 3 partial (documents failed or the
         # provider became unavailable). Any non-zero code turns the extract-status job red.
         run: |

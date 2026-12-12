@@ -336,9 +336,9 @@ def test_secret_redaction_in_harness_errors_tool_events_and_cli(
     secret_openai = "sk-proj-secretOpenAIKey987654"
     secret_anthropic = "sk-ant-secretAnthropicKey12345"
     secret_gemini = "AIzaSySecretGeminiKeyABCDEF"
-    monkeypatch.setenv("OPENAI_API_KEY", secret_openai)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", secret_anthropic)
-    monkeypatch.setenv("GEMINI_API_KEY", secret_gemini)
+    monkeypatch.setenv("LLM_API_KEY", secret_openai)
+    monkeypatch.setenv("ACME_API_KEY", secret_anthropic)
+    monkeypatch.setenv("ANOTHER_VENDOR_API_KEY", secret_gemini)
 
     settings = MCPBenchSettings(
         env="ci",
@@ -408,17 +408,17 @@ def test_secret_redaction_in_harness_errors_tool_events_and_cli(
     assert secret_anthropic not in res.error_detail
     assert "super_secret_pw_123" not in res.error_detail
 
-    # Muse AdapterError also redacts secrets in error_detail
+    # LLM AdapterError also redacts secrets in error_detail
     def _boom_adapter(*_args: object, **_kwargs: object) -> object:
         raise RateLimitError(f"429 for key {secret_openai}")
 
     monkeypatch.setattr(harness_mod, "call_structured", _boom_adapter)
-    muse_driver = harness_mod.get_driver("muse")
-    muse_res = muse_driver.execute_doc(loaded, doc, settings, "meta-muse", False, uuid4())
-    assert muse_res.status == "error"
-    assert muse_res.error_detail is not None
-    assert secret_openai not in muse_res.error_detail
-    assert "***REDACTED***" in muse_res.error_detail
+    compat_driver = harness_mod.get_driver("llm")
+    compat_res = compat_driver.execute_doc(loaded, doc, settings, "compat-model", False, uuid4())
+    assert compat_res.status == "error"
+    assert compat_res.error_detail is not None
+    assert secret_openai not in compat_res.error_detail
+    assert "***REDACTED***" in compat_res.error_detail
 
     # ToolEventRecord schema must never include host paths or freeform error details
     assert set(ToolEventRecord.model_fields) == {
@@ -474,25 +474,25 @@ def test_adapter_secret_redaction_cli_error_handling_and_size_caps(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    secret_muse = "muse-super-secret-token-xyz"
+    secret_compat = "compat-super-secret-token-xyz"
     secret_model = "model-super-secret-token-abc"
-    monkeypatch.setenv("MUSE_API_KEY", secret_muse)
-    monkeypatch.setenv("MODEL_API_KEY", secret_model)
+    monkeypatch.setenv("LLM_API_KEY", secret_compat)
+    monkeypatch.setenv("ACME_API_KEY", secret_model)
 
     settings = MCPBenchSettings(env="ci", data_dir=tmp_path / "data")
-    scrubbed = _scrub_for_log(f"err muse={secret_muse} model={secret_model}", settings)
-    assert secret_muse not in scrubbed
+    scrubbed = _scrub_for_log(f"err compat={secret_compat} model={secret_model}", settings)
+    assert secret_compat not in scrubbed
     assert secret_model not in scrubbed
 
     # __main__ catches AdapterError and psycopg.Error cleanly with redacted stderr
     monkeypatch.setattr(
         "mcp_bench.__main__.run_benchmark",
-        lambda *_a, **_kw: (_ for _ in ()).throw(RateLimitError(f"rate limit {secret_muse}")),
+        lambda *_a, **_kw: (_ for _ in ()).throw(RateLimitError(f"rate limit {secret_compat}")),
     )
     rc_adapter = cli_main(["run", "--manifest", str(golden_manifest_path), "--offline", "--no-db"])
     assert rc_adapter == 1
     err_adapter = capsys.readouterr().err
-    assert secret_muse not in err_adapter
+    assert secret_compat not in err_adapter
     assert "RateLimitError" in err_adapter
 
     monkeypatch.setattr(

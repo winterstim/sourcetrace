@@ -14,7 +14,7 @@ class MCPBenchSettings(BasePlatformSettings):
     cli_timeout_s: float = Field(default=120.0, gt=0.0)
     max_refusals: int = Field(default=3, ge=1)
     max_turns: int = Field(default=15, ge=1)
-    muse_model: str = ""
+    llm_model: str = ""
 
 
 def has_database_url(settings: MCPBenchSettings) -> bool:

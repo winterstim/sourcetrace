@@ -242,7 +242,7 @@ def test_score_quantizes_cost_handles_empty_unverified_and_escapes_markdown() ->
     now = datetime.now(UTC)
     row = build_runner_summary(
         run_id=uuid4(),
-        run_key="v1:muse:m:h",
+        run_key="v1:compat:m:h",
         golden_set_id="v1\nline",
         runner_name="runner|1",
         client_version="v1|beta\nnext",

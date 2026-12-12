@@ -19,7 +19,7 @@ from llm_adapter import (
     resolve_structured_mode,
 )
 
-_URL = "https://api.meta.ai/v1/chat/completions"
+_URL = "https://llm.example.test/v1/chat/completions"
 _RUN_ID = UUID("11111111-2222-3333-4444-555555555555")
 
 
@@ -32,15 +32,15 @@ def _settings(**overrides: object) -> LLMAdapterSettings:
     values: dict[str, object] = {
         "env": "ci",
         "database_url": None,
-        "muse_api_key": SecretStr("muse-test-key"),
-        "openai_api_key": SecretStr("sk-openai-test-key"),
-        "muse_model": "muse-test",
+        "llm_api_key": SecretStr("compat-test-key"),
+        "llm_base_url": "https://llm.example.test/v1",
+        "llm_model": "compat-test",
     }
     values.update(overrides)
     return LLMAdapterSettings(**values)  # type: ignore[arg-type]
 
 
-def _request(provider: str = "meta_muse", model: str = "muse-test") -> LLMRequest[_Reply]:
+def _request(provider: str = "openai_compatible", model: str = "compat-test") -> LLMRequest[_Reply]:
     return LLMRequest[_Reply](
         provider=provider,  # type: ignore[arg-type]
         model=model,
@@ -60,7 +60,7 @@ def _chat(content: str, *, prompt: int = 10, completion: int = 5) -> dict[str, A
         "id": "chat_1",
         "object": "chat.completion",
         "created": 1700000000,
-        "model": "muse-test",
+        "model": "compat-test",
         "choices": [
             {
                 "index": 0,
@@ -119,14 +119,16 @@ def test_capability_defaults_and_overrides() -> None:
     assert resolve_structured_mode("openai", "gpt-4o", plain) == "native"
     assert resolve_structured_mode("anthropic", "x", plain) == "native"
     assert resolve_structured_mode("google", "x", plain) == "native"
-    assert resolve_structured_mode("meta_muse", "muse-test", plain) == "json_prompt"
+    assert resolve_structured_mode("openai_compatible", "compat-test", plain) == "json_prompt"
 
-    native = _settings(structured_output_overrides="meta_muse=native")
-    assert resolve_structured_mode("meta_muse", "muse-test", native) == "native"
+    native = _settings(structured_output_overrides="openai_compatible=native")
+    assert resolve_structured_mode("openai_compatible", "compat-test", native) == "native"
 
-    per_model = _settings(structured_output_overrides="meta_muse=native, meta_muse:big=json")
-    assert resolve_structured_mode("meta_muse", "small", per_model) == "native"
-    assert resolve_structured_mode("meta_muse", "big", per_model) == "json_prompt"
+    per_model = _settings(
+        structured_output_overrides="openai_compatible=native, openai_compatible:big=json"
+    )
+    assert resolve_structured_mode("openai_compatible", "small", per_model) == "native"
+    assert resolve_structured_mode("openai_compatible", "big", per_model) == "json_prompt"
 
     # A driver that cannot send an unconstrained request keeps native structured output.
     forced = _settings(structured_output_overrides="openai=json")

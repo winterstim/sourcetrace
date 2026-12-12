@@ -17,12 +17,12 @@ from llm_adapter import (
 )
 from llm_adapter.pricing import load_pricing_table
 
-_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic", "google", "meta_muse")
+_PROVIDERS: tuple[ProviderName, ...] = ("openai", "anthropic", "google", "openai_compatible")
 _MODEL_MAP: dict[ProviderName, str] = {
     "openai": "gpt-4o",
     "anthropic": "claude-sonnet-4-5",
     "google": "gemini-2.5-flash",
-    "meta_muse": "muse-v1",
+    "openai_compatible": "compat-v1",
 }
 
 

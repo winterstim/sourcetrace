@@ -24,11 +24,11 @@ from mcp_bench.server import (
     handle_submit_extraction,
 )
 
-DEFAULT_MUSE_MAX_TOOL_OUTPUT_CHARS = 512_000
+DEFAULT_LLM_MAX_TOOL_OUTPUT_CHARS = 512_000
 
 
-class MuseCandidateInput(BaseModel):
-    """Flat candidate schema compatible with Meta Muse structured output constraints."""
+class LLMCandidateInput(BaseModel):
+    """Flat candidate schema compatible with flat structured output constraints."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -47,8 +47,8 @@ class MuseCandidateInput(BaseModel):
     source_quote: str = ""
 
 
-class MuseToolStep(BaseModel):
-    """Flat tool-call step schema for the in-process Meta Muse extraction loop."""
+class LLMToolStep(BaseModel):
+    """Flat tool-call step schema for the in-process LLM extraction loop."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -56,10 +56,10 @@ class MuseToolStep(BaseModel):
     doc_id: str
     page_num: int | None = None
     query: str | None = None
-    fields: list[MuseCandidateInput] = Field(default_factory=list)
+    fields: list[LLMCandidateInput] = Field(default_factory=list)
 
 
-def _convert_muse_candidates(items: list[MuseCandidateInput]) -> list[FieldCandidate]:
+def _convert_llm_candidates(items: list[LLMCandidateInput]) -> list[FieldCandidate]:
     converted: list[FieldCandidate] = []
     for item in items:
         citation = (
@@ -96,14 +96,14 @@ def _convert_muse_candidates(items: list[MuseCandidateInput]) -> list[FieldCandi
     return converted
 
 
-async def _run_muse_loop_async(
+async def _run_llm_loop_async(
     loaded_manifest: LoadedManifest,
     doc: ManifestDocument,
     settings: MCPBenchSettings,
     model_id: str,
     run_id: UUID,
     *,
-    max_tool_output_chars: int = DEFAULT_MUSE_MAX_TOOL_OUTPUT_CHARS,
+    max_tool_output_chars: int = DEFAULT_LLM_MAX_TOOL_OUTPUT_CHARS,
 ) -> DriverExecutionResult:
     import mcp_bench.harness as harness_mod
 
@@ -120,7 +120,7 @@ async def _run_muse_loop_async(
         Message(
             role="system",
             content=(
-                "You are an extraction agent. Emit one JSON MuseToolStep per turn calling "
+                "You are an extraction agent. Emit one JSON LLMToolStep per turn calling "
                 "get_document, get_page, search_text, or submit_extraction."
             ),
         ),
@@ -148,14 +148,14 @@ async def _run_muse_loop_async(
                 output_tokens=total_out,
                 cost_usd=total_cost,
                 session=session.get_snapshot(doc.doc_id),
-                error_detail="Muse execution wall-clock deadline exceeded",
+                error_detail="LLM execution wall-clock deadline exceeded",
             )
 
-        req = LLMRequest[MuseToolStep](
-            provider="meta_muse",
+        req = LLMRequest[LLMToolStep](
+            provider=adapter_settings.llm_provider,
             model=model_id,
             messages=messages,
-            response_schema=MuseToolStep,
+            response_schema=LLMToolStep,
             temperature=0.0,
             max_tokens=4096,
             timeout_s=remaining_s,
@@ -180,7 +180,7 @@ async def _run_muse_loop_async(
                 output_tokens=total_out,
                 cost_usd=total_cost,
                 session=session.get_snapshot(doc.doc_id),
-                error_detail="Muse execution wall-clock deadline exceeded",
+                error_detail="LLM execution wall-clock deadline exceeded",
             )
         except AdapterError as exc:
             latency_ms = max(0, round((time.monotonic() - started) * 1000))
@@ -214,7 +214,7 @@ async def _run_muse_loop_async(
                 query = step.query or ""
                 tool_out = (await handle_search_text(session, step.doc_id, query)).model_dump_json()
             else:
-                candidates = _convert_muse_candidates(step.fields)
+                candidates = _convert_llm_candidates(step.fields)
                 sub_res = await handle_submit_extraction(session, step.doc_id, candidates)
                 tool_out = sub_res.model_dump_json()
                 if sub_res.status == "accepted":
@@ -281,7 +281,7 @@ async def _run_muse_loop_async(
     )
 
 
-def execute_muse_doc(
+def execute_llm_doc(
     loaded_manifest: LoadedManifest,
     doc: ManifestDocument,
     settings: MCPBenchSettings,
@@ -289,11 +289,11 @@ def execute_muse_doc(
     offline: bool,
     run_id: UUID,
     *,
-    runner_name: str = "muse_api",
-    default_model: str = "meta-muse",
+    runner_name: str = "llm_api",
+    default_model: str = "llm-default",
 ) -> DriverExecutionResult:
-    """Execute a document extraction via the in-process Meta Muse tool loop or offline mode."""
-    chosen_model = model or settings.muse_model or default_model
+    """Execute a document extraction via the in-process LLM tool loop or offline mode."""
+    chosen_model = model or settings.llm_model or default_model
     if offline:
         return execute_offline(
             loaded_manifest,
@@ -303,4 +303,4 @@ def execute_muse_doc(
             "api",
             chosen_model,
         )
-    return asyncio.run(_run_muse_loop_async(loaded_manifest, doc, settings, chosen_model, run_id))
+    return asyncio.run(_run_llm_loop_async(loaded_manifest, doc, settings, chosen_model, run_id))

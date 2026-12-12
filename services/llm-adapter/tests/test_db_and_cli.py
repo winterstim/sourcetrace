@@ -35,7 +35,7 @@ def _db_settings(dsn: str) -> LLMAdapterSettings:
     return LLMAdapterSettings(
         env="ci",
         database_url=SecretStr(dsn),
-        openai_api_key=SecretStr("sk-db-test-openai-9999"),
+        llm_api_key=SecretStr("sk-db-test-openai-9999"),
     )
 
 
@@ -300,7 +300,7 @@ def test_db_logging_skips_cleanly_when_database_url_unset(
         settings = LLMAdapterSettings(
             _env_file=None,
             database_url=db_val,
-            openai_api_key=SecretStr("sk-no-db-test"),
+            llm_api_key=SecretStr("sk-no-db-test"),
         )
         req = LLMRequest[_DbTestOut](
             provider="openai",
@@ -322,7 +322,7 @@ def test_db_logging_skips_cleanly_when_database_url_unset(
         settings = LLMAdapterSettings(
             _env_file=None,
             database_url=None,
-            openai_api_key=SecretStr("sk-no-db-test"),
+            llm_api_key=SecretStr("sk-no-db-test"),
         )
         req = LLMRequest[_DbTestOut](
             provider="openai",
@@ -358,7 +358,7 @@ def test_cli_help_and_smoke_writes_pipeline_runs_and_call_log(
     assert "--provider" in help_proc.stdout
     assert "--model" in help_proc.stdout
 
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-cli-smoke-secret")
+    monkeypatch.setenv("LLM_API_KEY", "sk-cli-smoke-secret")
 
     with respx.mock as mock:
         mock.post("https://api.openai.com/v1/responses").mock(
@@ -415,7 +415,7 @@ def test_cli_smoke_failure_returns_nonzero_and_marks_run_failed(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-cli-fail-secret")
+    monkeypatch.setenv("LLM_API_KEY", "sk-cli-fail-secret")
     monkeypatch.setattr(
         "llm_adapter.__main__.LLMAdapterSettings",
         lambda: LLMAdapterSettings(_env_file=None, database_url=SecretStr(clean_llm_adapter_db)),
@@ -453,12 +453,16 @@ def test_cli_smoke_failure_returns_nonzero_and_marks_run_failed(
     assert run_row == ("failed",)
 
 
-def test_build_failure_record_does_not_leak_muse_model_to_other_providers() -> None:
+def test_build_failure_record_only_falls_back_to_llm_model_for_the_configured_provider() -> None:
     from llm_adapter.client import _build_failure_record
     from llm_adapter.models import ProviderTimeoutError
 
     settings = LLMAdapterSettings(
-        _env_file=None, env="ci", database_url=None, muse_model="  muse-only  "
+        _env_file=None,
+        env="ci",
+        database_url=None,
+        llm_provider="openai_compatible",
+        llm_model="  compat-only  ",
     )
     req_oai = LLMRequest[_DbTestOut](
         provider="openai",
@@ -478,13 +482,13 @@ def test_build_failure_record_does_not_leak_muse_model_to_other_providers() -> N
     )
     assert rec_oai.model == "unknown"
 
-    req_muse = req_oai.model_copy(update={"provider": "meta_muse"})
-    rec_muse = _build_failure_record(
-        req_muse,
+    req_compat = req_oai.model_copy(update={"provider": "openai_compatible"})
+    rec_compat = _build_failure_record(
+        req_compat,
         ProviderTimeoutError("timeout"),
         settings=settings,
         prompt_sha256="a" * 64,
         attempt_num=1,
         attempt_latency_ms=10,
     )
-    assert rec_muse.model == "muse-only"
+    assert rec_compat.model == "compat-only"

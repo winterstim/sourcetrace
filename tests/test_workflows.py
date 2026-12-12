@@ -40,14 +40,13 @@ def test_extract_step_uses_the_configured_free_tier_provider() -> None:
     build = _load("daily-pipeline.yml")["jobs"]["build"]
     step = _step(build, "Extract and verify values")
     env = step["env"]
-    assert env["EXTRACT_PROVIDER"] == "${{ vars.EXTRACT_PROVIDER || 'google' }}"
-    assert env["EXTRACT_MODEL"] == "${{ vars.EXTRACT_MODEL || 'gemini-3.1-flash-lite' }}"
+    assert env["LLM_PROVIDER"] == "${{ vars.LLM_PROVIDER || 'google' }}"
+    assert env["LLM_MODEL"] == "${{ vars.LLM_MODEL || 'gemini-3.1-flash-lite' }}"
+    assert env["LLM_API_KEY"] == "${{ secrets.LLM_API_KEY }}"
+    assert env["LLM_BASE_URL"] == "${{ vars.LLM_BASE_URL }}"
     assert env["EXTRACT_REQUESTS_PER_MINUTE"] == "9"
     assert env["EXTRACT_RETRY_MAX_TOTAL_WAIT_S"] == "300"
-    assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
-    assert env["MUSE_API_KEY"] == "${{ secrets.MUSE_API_KEY }}"
-    assert env["MUSE_BASE_URL"] == "https://api.meta.ai/v1"
-    assert env["MUSE_MODEL"] == "${{ vars.MUSE_MODEL }}"
+    assert not [key for key in env if key.endswith("_API_KEY") and key != "LLM_API_KEY"]
 
 
 def test_no_step_asks_for_provider_keys_the_repo_does_not_have() -> None:

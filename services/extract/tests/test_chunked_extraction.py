@@ -117,10 +117,10 @@ def _settings(tmp_path: Path, **overrides: Any) -> ExtractSettings:
         "env": "ci",
         "database_url": SecretStr("postgresql://unused:unused@localhost:1/unused"),
         "data_dir": tmp_path / "data",
-        "openai_api_key": SecretStr("sk-test-key"),
-        "muse_api_key": SecretStr("muse-test-key"),
-        "extract_provider": "openai",
-        "extract_model": "gpt-4o-mini",
+        "llm_api_key": SecretStr("sk-test-key"),
+        "llm_base_url": "https://llm.example.test/v1",
+        "llm_provider": "openai",
+        "llm_model": "gpt-4o-mini",
         "extract_max_pages_selected": 6,
         "extract_chunk_max_pages": 1,
         "extract_chunk_max_chars": 20_000,
@@ -542,16 +542,16 @@ def test_settings_defaults_and_adapter_forwarding(tmp_path: Path) -> None:
     forwarded = _settings(
         tmp_path,
         extract_json_repair_retry=False,
-        extract_structured_output_overrides="meta_muse=native",
+        extract_structured_output_overrides="openai_compatible=native",
     ).to_llm_adapter_settings()
     assert forwarded.json_repair_retry is False
-    assert forwarded.structured_output_overrides == "meta_muse=native"
+    assert forwarded.structured_output_overrides == "openai_compatible=native"
 
 
 def test_weak_json_provider_end_to_end_with_fenced_replies_and_one_repair(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Muse-style endpoint: prose-wrapped JSON, one broken reply repaired, still verified."""
+    """Weak-JSON endpoint: prose-wrapped JSON, one broken reply repaired, still verified."""
     parsed = _long_filing()
     monkeypatch.setattr(engine, "parse_verified_document", lambda *a, **k: parsed)
 
@@ -596,7 +596,7 @@ def test_weak_json_provider_end_to_end_with_fenced_replies_and_one_repair(
                 "id": f"chat_{state['chat']}",
                 "object": "chat.completion",
                 "created": 1700000000,
-                "model": "muse-test",
+                "model": "compat-test",
                 "choices": [
                     {
                         "index": 0,
@@ -609,10 +609,12 @@ def test_weak_json_provider_end_to_end_with_fenced_replies_and_one_repair(
         )
 
     settings = _settings(
-        tmp_path, extract_provider="meta_muse", extract_model="muse-test", muse_model="muse-test"
+        tmp_path,
+        llm_provider="openai_compatible",
+        llm_model="compat-test",
     )
     with respx.mock as mock:
-        mock.post("https://api.meta.ai/v1/chat/completions").mock(side_effect=_handler)
+        mock.post("https://llm.example.test/v1/chat/completions").mock(side_effect=_handler)
         outcome = engine.extract_document(_doc(), run_id=uuid4(), settings=settings)
 
     assert outcome.status == "completed"

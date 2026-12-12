@@ -13,8 +13,8 @@ from llm_adapter.models import LLMResponse, TokenUsage
 from mcp_bench import harness as harness_mod
 from mcp_bench.config import MCPBenchSettings
 from mcp_bench.harness import (
-    MuseCandidateInput,
-    MuseToolStep,
+    LLMCandidateInput,
+    LLMToolStep,
     SubprocessOutcome,
     _execute_cli_doc,
     _find_tokens_for_expected,
@@ -30,13 +30,10 @@ from mcp_bench.models import DocSessionSnapshot, PageTokenOut
 from mcp_bench.server import BenchSession, handle_get_page
 
 _ALL_SENSITIVE_KEYS = (
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "CODEX_API_KEY",
-    "MUSE_API_KEY",
-    "MODEL_API_KEY",
+    "LLM_API_KEY",
+    "LLM_BASE_URL",
+    "ACME_API_KEY",
+    "ANOTHER_VENDOR_API_KEY",
     "DATABASE_URL",
     "ADMIN_DATABASE_URL",
     "COMPANIES_HOUSE_API_KEY",
@@ -57,13 +54,10 @@ def test_build_isolated_env_strips_all_api_keys_and_non_allowlisted_vars(
             "CODEX_HOME": "/tmp/isolated_codex",
             "DATABASE_URL": "postgres://sneaky",
             "ADMIN_DATABASE_URL": "postgres://admin",
-            "OPENAI_API_KEY": "sk-sneaky",
-            "ANTHROPIC_API_KEY": "sk-ant-sneaky",
-            "GEMINI_API_KEY": "AIza-sneaky",
-            "GOOGLE_API_KEY": "AIza-google-sneaky",
-            "CODEX_API_KEY": "codex-sneaky",
-            "MUSE_API_KEY": "muse-sneaky",
-            "MODEL_API_KEY": "model-sneaky",
+            "LLM_API_KEY": "sk-sneaky",
+            "LLM_BASE_URL": "https://sneaky.example/v1",
+            "ACME_API_KEY": "acme-sneaky",
+            "ANOTHER_VENDOR_API_KEY": "vendor-sneaky",
         }
     )
 
@@ -80,7 +74,7 @@ def test_subprocess_cwd_env_isolation_and_process_group_kill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-leak-check")
+    monkeypatch.setenv("LLM_API_KEY", "sk-leak-check")
     monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "ch-leak-check")
     monkeypatch.setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/db")
 
@@ -102,7 +96,7 @@ def test_subprocess_cwd_env_isolation_and_process_group_kill(
     assert ok_outcome.returncode == 0
     payload = json.loads(ok_outcome.stdout.strip())
     assert payload["cwd"] == str(work_dir.resolve())
-    for key in ("OPENAI_API_KEY", "COMPANIES_HOUSE_API_KEY", "DATABASE_URL"):
+    for key in ("LLM_API_KEY", "COMPANIES_HOUSE_API_KEY", "DATABASE_URL"):
         assert key not in payload["keys"]
 
     # 2. Verify process-group kill terminates a child AND its grandchild (even ignoring SIGTERM)
@@ -491,7 +485,7 @@ def test_malformed_session_state_becomes_doc_error(
     assert res.error_detail.startswith("SessionStateError:")
 
 
-def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
+def test_llm_loop_handles_tool_error_refusal_limit_and_turn_limit(
     golden_manifest_path: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -514,11 +508,11 @@ def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
     )
     assert tokens
 
-    def _make_resp(step: MuseToolStep, model: str) -> LLMResponse[MuseToolStep]:
-        return LLMResponse[MuseToolStep](
+    def _make_resp(step: LLMToolStep, model: str) -> LLMResponse[LLMToolStep]:
+        return LLMResponse[LLMToolStep](
             parsed=step,
             raw_text=step.model_dump_json(),
-            provider="meta_muse",
+            provider="openai_compatible",
             model=model,
             provider_request_id="req_test",
             usage=TokenUsage(
@@ -537,12 +531,12 @@ def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
     # 1. ToolError inside loop (bad page_num=999) is caught and agent recovers
     recovery_steps = iter(
         [
-            MuseToolStep(tool_name="get_page", doc_id=doc.doc_id, page_num=999),
-            MuseToolStep(
+            LLMToolStep(tool_name="get_page", doc_id=doc.doc_id, page_num=999),
+            LLMToolStep(
                 tool_name="submit_extraction",
                 doc_id=doc.doc_id,
                 fields=[
-                    MuseCandidateInput(
+                    LLMCandidateInput(
                         field_path=field_name,
                         value=str(expected.value),
                         value_type=expected.value_type,
@@ -560,19 +554,19 @@ def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
         "call_structured",
         lambda req, **_kw: _make_resp(next(recovery_steps), req.model),
     )
-    driver = get_driver("muse")
+    driver = get_driver("llm")
     rec_res = driver.execute_doc(
         loaded,
         doc,
         MCPBenchSettings(env="ci", data_dir=tmp_path / "data", max_turns=4),
-        "muse-m1",
+        "compat-m1",
         False,
         uuid4(),
     )
     assert rec_res.status == "verified"
 
     # 2. Refusal limit reached terminates loop with status="refused"
-    bad_step = MuseToolStep(tool_name="submit_extraction", doc_id=doc.doc_id, fields=[])
+    bad_step = LLMToolStep(tool_name="submit_extraction", doc_id=doc.doc_id, fields=[])
     monkeypatch.setattr(
         harness_mod,
         "call_structured",
@@ -582,7 +576,7 @@ def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
         loaded,
         doc,
         MCPBenchSettings(env="ci", data_dir=tmp_path / "data", max_refusals=1, max_turns=5),
-        "muse-m1",
+        "compat-m1",
         False,
         uuid4(),
     )
@@ -591,7 +585,7 @@ def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
     assert ref_res.session.refusal_count == 2
 
     # 3. Turn limit reached without verified submission returns status="error"
-    noop_step = MuseToolStep(tool_name="get_document", doc_id=doc.doc_id)
+    noop_step = LLMToolStep(tool_name="get_document", doc_id=doc.doc_id)
     monkeypatch.setattr(
         harness_mod,
         "call_structured",
@@ -601,7 +595,7 @@ def test_muse_loop_handles_tool_error_refusal_limit_and_turn_limit(
         loaded,
         doc,
         MCPBenchSettings(env="ci", data_dir=tmp_path / "data", max_turns=2),
-        "muse-m1",
+        "compat-m1",
         False,
         uuid4(),
     )

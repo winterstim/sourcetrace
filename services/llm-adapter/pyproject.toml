@@ -1,7 +1,7 @@
 [project]
 name = "llm-adapter"
 version = "0.1.0"
-description = "Unified structured-output LLM adapter across OpenAI, Anthropic, Google Gemini, and Meta Muse"
+description = "Unified structured-output LLM adapter over the openai, anthropic, google and openai_compatible wire protocols"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "anthropic>=2.19",

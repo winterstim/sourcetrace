@@ -10,8 +10,8 @@ from sourcetrace_platform.logging import REDACTED, configure_logging, redact_sec
 
 
 class _ServiceSettings(BasePlatformSettings):
-    openai_api_key: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None
+    primary_api_key: SecretStr | None = None
+    secondary_api_key: SecretStr | None = None
     companies_house_api_key: SecretStr | None = None
 
 
@@ -72,8 +72,8 @@ def test_configure_logging_redacts_json_events_and_exceptions() -> None:
     settings = _ServiceSettings(
         env="ci",
         database_url=SecretStr("postgres://user:super_db_secret@localhost:5432/db"),
-        openai_api_key=SecretStr("sk-secretkey999999"),
-        gemini_api_key=SecretStr("AIzaSyFakeGeminiKey888"),
+        primary_api_key=SecretStr("sk-secretkey999999"),
+        secondary_api_key=SecretStr("AIzaSyFakeGeminiKey888"),
         companies_house_api_key=SecretStr("ch-live-secret-key"),
         log_level="INFO",
     )
@@ -116,7 +116,7 @@ def test_configure_logging_redacts_non_string_structured_fields() -> None:
     settings = _ServiceSettings(
         env="ci",
         database_url=SecretStr("postgres://user:super_db_secret@localhost:5432/db"),
-        openai_api_key=SecretStr("sk-structFieldKey99"),
+        primary_api_key=SecretStr("sk-structFieldKey99"),
     )
     logger = configure_logging("extract", settings, stream=stream)
     exc = RuntimeError("upstream failed with sk-structFieldKey99 and Bearer tok_xyz123")
@@ -179,7 +179,7 @@ def test_redact_secrets_extra_secret_postgres_does_not_bypass_uri_password() -> 
 
 
 def test_redact_secrets_custom_sk_prefixed_non_standard_suffix() -> None:
-    secret = "sk-muse.prod/secret123"
+    secret = "sk-custom.prod/secret123"
     scrubbed = redact_secrets(f"Upstream error with {secret}", extra_secrets=(secret,))
     assert secret not in scrubbed
     assert ".prod/secret123" not in scrubbed

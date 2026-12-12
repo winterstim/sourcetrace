@@ -100,7 +100,7 @@ def _select_documents(
 def run_benchmark(
     manifest_path: Path | None = None,
     *,
-    runners: Sequence[str] = ("claude_cli", "codex_cli", "gemini_cli", "muse_api"),
+    runners: Sequence[str] = ("claude_cli", "codex_cli", "gemini_cli", "llm_api"),
     doc_ids: Sequence[str] | None = None,
     model_override: str | None = None,
     repeats: int = 1,
@@ -142,8 +142,8 @@ def run_benchmark(
                 chosen_model = (
                     model_override
                     or (
-                        resolved_settings.muse_model
-                        if runner_name == "muse_api" and resolved_settings.muse_model
+                        resolved_settings.llm_model
+                        if runner_name == "llm_api" and resolved_settings.llm_model
                         else None
                     )
                     or driver.default_model

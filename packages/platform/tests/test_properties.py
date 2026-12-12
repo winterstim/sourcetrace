@@ -94,8 +94,8 @@ def test_property_redact_secrets_is_idempotent(
 
 
 class _PropertySettings(BasePlatformSettings):
-    openai_api_key: SecretStr | None = None
-    gemini_api_key: SecretStr | None = None
+    primary_api_key: SecretStr | None = None
+    secondary_api_key: SecretStr | None = None
 
 
 @given(
@@ -112,8 +112,8 @@ def test_property_collect_secret_values_sorted_longest_first(
     cfg = _PropertySettings(
         env="ci",
         database_url=SecretStr(dsn),
-        openai_api_key=SecretStr(openai_key),
-        gemini_api_key=SecretStr(gemini_key),
+        primary_api_key=SecretStr(openai_key),
+        secondary_api_key=SecretStr(gemini_key),
     )
     collected = collect_secret_values(cfg)
     assert "" not in collected

@@ -33,14 +33,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     smoke_parser.add_argument(
         "--provider",
-        required=True,
+        default=None,
         choices=list(get_args(ProviderName)),
-        help="Target LLM provider",
+        help="Wire protocol to use (default: LLM_PROVIDER)",
     )
     smoke_parser.add_argument(
         "--model",
-        required=True,
-        help="Provider model identifier",
+        default=None,
+        help="Model identifier (default: LLM_MODEL)",
     )
     return parser
 
@@ -98,7 +98,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging("llm_adapter", settings)
 
     if args.command == "smoke":
-        return _run_smoke(args.provider, args.model, settings)
+        provider = args.provider or settings.llm_provider
+        model = args.model or settings.llm_model
+        if not model:
+            parser.error("--model or LLM_MODEL is required")
+        return _run_smoke(provider, model, settings)
     return 1
 
 

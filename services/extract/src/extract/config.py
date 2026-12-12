@@ -10,8 +10,10 @@ from sourcetrace_platform.config import BasePlatformSettings
 class ExtractSettings(BasePlatformSettings):
     """Runtime settings for the extract service."""
 
-    extract_provider: ProviderName = "openai"
-    extract_model: str = "gpt-4o-mini"
+    llm_provider: ProviderName = "openai"
+    llm_model: str = "gpt-4o-mini"
+    llm_api_key: SecretStr = SecretStr("")
+    llm_base_url: str = ""
     extract_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     extract_max_tokens: int = Field(default=4096, gt=0)
     extract_timeout_s: float = Field(default=60.0, gt=0.0)
@@ -34,15 +36,7 @@ class ExtractSettings(BasePlatformSettings):
     extract_structured_output_overrides: str = ""
     extract_breaker_failure_threshold: int = Field(default=3, ge=1)
     extract_breaker_cooldown_s: float = Field(default=300.0, ge=0.0)
-    extract_gemini_thinking_budget: int | None = Field(default=0, ge=0)
-
-    openai_api_key: SecretStr = SecretStr("")
-    anthropic_api_key: SecretStr = SecretStr("")
-    gemini_api_key: SecretStr = SecretStr("")
-    muse_api_key: SecretStr = SecretStr("")
-    model_api_key: SecretStr = SecretStr("")
-    muse_base_url: str = "https://api.meta.ai/v1"
-    muse_model: str = ""
+    extract_thinking_budget: int | None = Field(default=0, ge=0)
 
     def default_manifest_path(self) -> Path:
         """Return the default latest manifest path emitted by ingest-docs."""
@@ -55,13 +49,10 @@ class ExtractSettings(BasePlatformSettings):
             database_url=self.database_url,
             data_dir=self.data_dir,
             log_level=self.log_level,
-            openai_api_key=self.openai_api_key,
-            anthropic_api_key=self.anthropic_api_key,
-            gemini_api_key=self.gemini_api_key,
-            muse_api_key=self.muse_api_key,
-            model_api_key=self.model_api_key,
-            muse_base_url=self.muse_base_url,
-            muse_model=self.muse_model,
+            llm_provider=self.llm_provider,
+            llm_model=self.llm_model,
+            llm_api_key=self.llm_api_key,
+            llm_base_url=self.llm_base_url,
             json_repair_retry=self.extract_json_repair_retry,
             requests_per_minute=self.extract_requests_per_minute,
             retry_backoff_base_s=self.extract_retry_backoff_base_s,
@@ -71,5 +62,5 @@ class ExtractSettings(BasePlatformSettings):
             structured_output_overrides=self.extract_structured_output_overrides,
             breaker_failure_threshold=self.extract_breaker_failure_threshold,
             breaker_cooldown_s=self.extract_breaker_cooldown_s,
-            gemini_thinking_budget=self.extract_gemini_thinking_budget,
+            thinking_budget=self.extract_thinking_budget,
         )

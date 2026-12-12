@@ -19,6 +19,6 @@ pricing_version = "2026-12-09"
 "gemini-2.5-flash" = { input_per_1m = "0.30", cached_input_per_1m = "0.075", output_per_1m = "2.50" }
 "gemini-2.5-pro" = { input_per_1m = "1.25", cached_input_per_1m = "0.31", output_per_1m = "10.00" }
 
-[models.meta_muse]
-# [UNVERIFIED] Placeholder rates pending live Meta Muse pricing verification
+[models.openai_compatible]
+# [UNVERIFIED] Placeholder rates: cost depends on the endpoint behind LLM_BASE_URL
 "default" = { input_per_1m = "0.00", cached_input_per_1m = "0.00", output_per_1m = "0.00" }

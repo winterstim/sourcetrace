@@ -34,7 +34,7 @@ from llm_adapter.breaker import check_breaker, reset_failure_streaks
 from llm_adapter.call_log import CallLogRecord
 from llm_adapter.drivers import RawProviderResult
 
-_URL = "https://api.meta.ai/v1/chat/completions"
+_URL = "https://llm.example.test/v1/chat/completions"
 _RUN_ID = UUID("11111111-2222-3333-4444-555555555555")
 _GOOD = '{"answer": "ok", "confidence": 9}'
 
@@ -74,16 +74,16 @@ def _settings(**overrides: object) -> LLMAdapterSettings:
     values: dict[str, object] = {
         "env": "ci",
         "database_url": None,
-        "muse_api_key": SecretStr("muse-test-key"),
-        "gemini_api_key": SecretStr("gem-test-key"),
-        "muse_model": "muse-test",
+        "llm_api_key": SecretStr("compat-test-key"),
+        "llm_base_url": "https://llm.example.test/v1",
+        "llm_model": "compat-test",
     }
     values.update(overrides)
     return LLMAdapterSettings(**values)  # type: ignore[arg-type]
 
 
 def _request(
-    provider: str = "meta_muse", model: str = "muse-test", max_retries: int = 0
+    provider: str = "openai_compatible", model: str = "compat-test", max_retries: int = 0
 ) -> LLMRequest[_Reply]:
     return LLMRequest[_Reply](
         provider=provider,  # type: ignore[arg-type]
@@ -102,7 +102,7 @@ def _chat(content: str, *, finish: str = "stop") -> dict[str, Any]:
         "id": "chat_1",
         "object": "chat.completion",
         "created": 1700000000,
-        "model": "muse-test",
+        "model": "compat-test",
         "choices": [
             {
                 "index": 0,
@@ -122,7 +122,7 @@ def _raw() -> RawProviderResult:
         output_tokens=1,
         cached_input_tokens=0,
         total_tokens=2,
-        model="muse-test",
+        model="compat-test",
     )
 
 
@@ -172,12 +172,12 @@ def test_breaker_is_keyed_by_provider_and_model(
     calls = _script(monkeypatch, [ProviderHTTPError("boom", status_code=503, retryable=True)])
     for _ in range(3):
         with pytest.raises(ProviderHTTPError):
-            call_structured(_request(model="muse-a"), settings=_settings())
+            call_structured(_request(model="compat-a"), settings=_settings())
     with pytest.raises(ProviderUnavailableError):
-        check_breaker("meta_muse", "muse-a")
-    check_breaker("meta_muse", "muse-b")
+        check_breaker("openai_compatible", "compat-a")
+    check_breaker("openai_compatible", "compat-b")
     with pytest.raises(ProviderHTTPError):
-        call_structured(_request(model="muse-b"), settings=_settings())
+        call_structured(_request(model="compat-b"), settings=_settings())
     assert len(calls) == 4
 
 
@@ -197,7 +197,7 @@ def test_breaker_closes_after_cooldown_and_success(
     clock.now += 61.0
     assert call_structured(_request(), settings=settings).parsed.answer == "ok"
     assert len(calls) == 4
-    check_breaker("meta_muse", "muse-test")
+    check_breaker("openai_compatible", "compat-test")
 
 
 def test_non_retryable_and_successful_calls_do_not_trip_the_breaker(
@@ -207,7 +207,7 @@ def test_non_retryable_and_successful_calls_do_not_trip_the_breaker(
     for _ in range(5):
         with pytest.raises(ProviderHTTPError):
             call_structured(_request(), settings=_settings())
-    check_breaker("meta_muse", "muse-test")
+    check_breaker("openai_compatible", "compat-test")
 
 
 def test_timeouts_do_not_trip_the_breaker(
@@ -217,7 +217,7 @@ def test_timeouts_do_not_trip_the_breaker(
     for _ in range(6):
         with pytest.raises(ProviderTimeoutError):
             call_structured(_request(), settings=_settings())
-    check_breaker("meta_muse", "muse-test")
+    check_breaker("openai_compatible", "compat-test")
     assert len(calls) == 6
 
 
@@ -243,13 +243,13 @@ def test_failure_streak_resets_at_a_document_boundary_but_open_breakers_stay_ope
     reset_failure_streaks()
     with pytest.raises(ProviderHTTPError):  # streak restarted: this is failure 1, not 3
         call_structured(_request(), settings=_settings())
-    check_breaker("meta_muse", "muse-test")
+    check_breaker("openai_compatible", "compat-test")
     for _ in range(2):
         with pytest.raises(ProviderHTTPError):
             call_structured(_request(), settings=_settings())
     reset_failure_streaks()
     with pytest.raises(ProviderUnavailableError):
-        check_breaker("meta_muse", "muse-test")
+        check_breaker("openai_compatible", "compat-test")
 
 
 def test_gemini_per_day_quota_is_non_retryable_and_opens_breaker(
@@ -384,9 +384,9 @@ def test_gemini_max_tokens_raises_truncation() -> None:
         drivers_mod._extract_google_result(response, "gemini-x", _settings())
 
 
-def test_gemini_thinking_budget_defaults_to_zero_and_is_configurable() -> None:
+def test_thinking_budget_defaults_to_zero_and_is_configurable() -> None:
     _contents, config = drivers_mod._build_google_request_args(
-        _request("google", "gemini-x"), _settings().gemini_thinking_budget
+        _request("google", "gemini-x"), _settings().thinking_budget
     )
     assert config.thinking_config is not None
     assert config.thinking_config.thinking_budget == 0
@@ -394,13 +394,15 @@ def test_gemini_thinking_budget_defaults_to_zero_and_is_configurable() -> None:
     assert config.thinking_config is None
 
 
-# --- muse fallback -------------------------------------------------------------------------
+# --- compat fallback -------------------------------------------------------------------------
 
 
-def test_muse_fallback_acquires_the_limiter_and_remembers_the_working_format(
+def test_compat_fallback_acquires_the_limiter_and_remembers_the_working_format(
     clock: _FakeClock,
 ) -> None:
-    settings = _settings(structured_output_overrides="meta_muse=native", requests_per_minute=6)
+    settings = _settings(
+        structured_output_overrides="openai_compatible=native", requests_per_minute=6
+    )
     fmt_error = httpx.Response(400, json={"error": {"message": "bad response_format"}})
     with respx.mock as mock:
         route = mock.post(_URL).mock(
@@ -418,8 +420,8 @@ def test_muse_fallback_acquires_the_limiter_and_remembers_the_working_format(
     assert json.loads(route.calls[2].request.content)["response_format"] == {"type": "json_object"}
 
 
-def test_muse_400_not_naming_response_format_is_not_replayed() -> None:
-    settings = _settings(structured_output_overrides="meta_muse=native")
+def test_compat_400_not_naming_response_format_is_not_replayed() -> None:
+    settings = _settings(structured_output_overrides="openai_compatible=native")
     with respx.mock as mock:
         route = mock.post(_URL).mock(
             return_value=httpx.Response(400, json={"error": {"message": "context too long"}})

@@ -34,19 +34,15 @@ from sourcetrace_platform.logging import redact_secrets
 DEFAULT_MAX_SUBPROCESS_OUTPUT_BYTES = 10 * 1024 * 1024
 
 _ALLOWLISTED_ENV_KEYS = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR")
-_SENSITIVE_ENV_KEYS = frozenset(
-    {
-        "DATABASE_URL",
-        "ADMIN_DATABASE_URL",
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "CODEX_API_KEY",
-        "MUSE_API_KEY",
-        "MODEL_API_KEY",
-    }
-)
+_SENSITIVE_ENV_KEYS = frozenset({"DATABASE_URL", "ADMIN_DATABASE_URL", "LLM_BASE_URL"})
+_SENSITIVE_ENV_SUFFIX = "_API_KEY"
+
+
+def _is_sensitive_env_key(key: str) -> bool:
+    """Return True for env vars that must never reach a child process or a log line."""
+    return key in _SENSITIVE_ENV_KEYS or key.endswith(_SENSITIVE_ENV_SUFFIX)
+
+
 _GEMINI_DISABLED_BUILTIN_TOOLS = (
     "run_shell_command",
     "read_file",
@@ -128,7 +124,7 @@ def build_isolated_env(
             isolated[key] = value
     if extra_env:
         for key, value in extra_env.items():
-            if key not in _SENSITIVE_ENV_KEYS:
+            if not _is_sensitive_env_key(key):
                 isolated[key] = value
     return isolated
 
@@ -168,9 +164,9 @@ def scrub_for_log(
             resolved_adapter = LLMAdapterSettings()
     if resolved_adapter is not None:
         secrets.extend(collect_secret_values(resolved_adapter))
-    for key in _SENSITIVE_ENV_KEYS:
-        val = os.environ.get(key, "").strip()
-        if val:
+    for key, raw in os.environ.items():
+        val = raw.strip()
+        if val and _is_sensitive_env_key(key):
             secrets.append(val)
     return redact_secrets(text, tuple(secrets))
 

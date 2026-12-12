@@ -30,7 +30,7 @@ from extract.models import (
 )
 from extract.prompts import build_extraction_messages
 from llm_adapter import LLMRequest, LLMResponse, TokenUsage
-from llm_adapter.drivers import prepare_muse_json_schema
+from llm_adapter.drivers import prepare_compat_json_schema
 
 _EXTRACT_SRC_DIR = Path(__file__).resolve().parents[1] / "src" / "extract"
 _CORE_MODULE_NAMES = (
@@ -65,7 +65,7 @@ def test_core_modules_are_domain_free() -> None:
             assert term not in content, f"Forbidden domain term {term!r} found in {filename}"
 
 
-def test_builtin_doc_types_registered_and_muse_compatible() -> None:
+def test_builtin_doc_types_registered_and_compat_compatible() -> None:
     registered = list_doc_types()
     assert "sec_filing" in registered
     assert "synthetic_invoice" in registered
@@ -91,8 +91,8 @@ def test_builtin_doc_types_registered_and_muse_compatible() -> None:
         "currency",
     }
 
-    muse_schema = prepare_muse_json_schema(ExtractionOutput)
-    assert "properties" in muse_schema
+    compat_schema = prepare_compat_json_schema(ExtractionOutput)
+    assert "properties" in compat_schema
 
     with pytest.raises(UnknownDocTypeError):
         get_doc_type("nonexistent_doc_type")
@@ -103,14 +103,18 @@ def test_extract_settings_derives_llm_adapter_settings(tmp_path: Path) -> None:
         env="ci",
         database_url=SecretStr("postgres://u:secret@localhost:5432/db"),
         data_dir=tmp_path,
-        openai_api_key=SecretStr("sk-test-openai"),
-        anthropic_api_key=SecretStr("sk-ant-test"),
-        gemini_api_key=SecretStr("AIza-test-key"),
+        llm_provider="openai_compatible",
+        llm_model="some-model",
+        llm_api_key=SecretStr("sk-test-openai"),
+        llm_base_url="https://llm.example.test/v1",
+        extract_thinking_budget=7,
     )
     llm_settings = settings.to_llm_adapter_settings()
-    assert llm_settings.openai_api_key.get_secret_value() == "sk-test-openai"
-    assert llm_settings.anthropic_api_key.get_secret_value() == "sk-ant-test"
-    assert llm_settings.gemini_api_key.get_secret_value() == "AIza-test-key"
+    assert llm_settings.llm_provider == "openai_compatible"
+    assert llm_settings.llm_model == "some-model"
+    assert llm_settings.llm_api_key.get_secret_value() == "sk-test-openai"
+    assert llm_settings.llm_base_url == "https://llm.example.test/v1"
+    assert llm_settings.thinking_budget == 7
     assert llm_settings.database_url is not None
     assert llm_settings.database_url.get_secret_value() == "postgres://u:secret@localhost:5432/db"
 
@@ -312,7 +316,7 @@ def test_custom_registered_doc_type_runs_without_core_changes(
             env="ci",
             database_url=SecretStr("postgres://postgres:postgres@localhost:5432/unused"),
             data_dir=tmp_path / "data",
-            openai_api_key=SecretStr("sk-test"),
+            llm_api_key=SecretStr("sk-test"),
         )
         outcome = extract_document(
             DocumentInput(
