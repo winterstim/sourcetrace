@@ -9,6 +9,7 @@ cells of one row stay on one line, separated by a wider gap than words inside a 
 import math
 from dataclasses import dataclass
 from functools import cache
+from io import BytesIO
 
 from PIL import ImageFont
 from PIL.ImageFont import FreeTypeFont
@@ -43,11 +44,19 @@ class HtmlPageLayout:
 
 @cache
 def layout_font(size: int) -> FreeTypeFont:
-    """The TrueType font bundled with Pillow at ``size`` pixels (identical on every host)."""
-    font = ImageFont.load_default(size=size)
-    if not isinstance(font, FreeTypeFont):
+    """The TrueType font bundled with Pillow at ``size`` pixels (identical on every host).
+
+    The basic layout engine is requested explicitly: hosts with Raqm would otherwise shape
+    text with it and measure words slightly differently from hosts without it.
+    """
+    bundled = ImageFont.load_default(size=size)
+    if not isinstance(bundled, FreeTypeFont):
         raise RuntimeError("Pillow was built without FreeType; HTML layout needs it")
-    return font
+    source = bundled.path
+    if not isinstance(source, BytesIO):
+        raise RuntimeError("Pillow's bundled font is no longer an in-memory file")
+    source.seek(0)
+    return ImageFont.truetype(BytesIO(source.read()), size, layout_engine=ImageFont.Layout.BASIC)
 
 
 class _Measure:

@@ -568,6 +568,7 @@ def revalidate_verified(
                 scale_field_paths=[f.field_path for f in spec.fields if f.supports_scale],
                 period_field_paths=[f.field_path for f in spec.fields if f.latest_period_only],
                 total_field_paths=[f.field_path for f in spec.fields if f.consolidated_total],
+                field_labels=spec.field_labels(),
             )
         except (DocumentParseError, UnknownDocTypeError, ExtractInputError, OSError) as exc:
             summary.docs_failed += 1

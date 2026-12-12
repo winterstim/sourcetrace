@@ -36,6 +36,11 @@ _MAX_TABLE_NOTE_ROWS = 2
 _MAX_SUBPAGES = 1_000
 _SOFT_SPLIT_RATIO = 0.5
 _LEAD_IN_MAX_CHARS = 300
+_CAPTION_END_RE = re.compile(r"[.!?]\s+(?=[A-Z])")
+_PERCENT_CAPTION_RE = re.compile(
+    r"\bas\s+a\s+percent(?:age)?\b|\bpercent(?:age)?\s+of\b|\bin\s+percent\b|%\s+of\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -532,6 +537,15 @@ def _pack(units: list[_Unit], max_chars: int) -> list[list[_Unit]]:
     return groups
 
 
+def _is_percent_table(unit: "_Unit", caption: list[str]) -> bool:
+    """A table of shares ("%" cells, or introduced "as a percentage of ...") has no amount scale."""
+    if any("%" in cell for table in unit.tables for row in table for cell in row):
+        return True
+    text = " ".join(caption)
+    ends = list(_CAPTION_END_RE.finditer(text))
+    return bool(_PERCENT_CAPTION_RE.search(text[ends[-1].end() :] if ends else text))
+
+
 def _with_carried_scale(groups: list[list[_Unit]]) -> list[HtmlSubPage]:
     """Assemble sub-pages, carrying the nearest preceding scale note to ungoverned tables.
 
@@ -547,10 +561,16 @@ def _with_carried_scale(groups: list[list[_Unit]]) -> list[HtmlSubPage]:
         layouts: list[WordLayout | None] = []
         words = 0
         governed = False
+        caption: list[str] = []
         for unit in group:
             own = unit.scale_line()
             if unit.is_table:
-                if own is None and not governed and nearest is not None:
+                if (
+                    own is None
+                    and not governed
+                    and nearest is not None
+                    and not _is_percent_table(unit, caption)
+                ):
                     carried = [*CARRIED_SCALE_PREFIX.split(), *nearest]
                     lines.append(carried)
                     words += len(carried)
@@ -558,8 +578,11 @@ def _with_carried_scale(groups: list[list[_Unit]]) -> list[HtmlSubPage]:
                     layouts.append(layout.shifted(words) if layout is not None else None)
                 tables.extend(unit.tables)
                 governed = False
-            elif own is not None:
-                governed = True
+                caption = []
+            else:
+                caption = [*caption, *(word for line in unit.lines for word in line)][-60:]
+                if own is not None:
+                    governed = True
             if own is not None:
                 nearest = own
             lines.extend(unit.lines)

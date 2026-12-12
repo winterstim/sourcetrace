@@ -13,7 +13,7 @@ carry a matching period phrase of their own. Pages with tables but no recorded g
 
 import re
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from core_verify.models import (
     FieldCandidate,
@@ -87,6 +87,11 @@ def _locate(page: ParsedPage, token_indexes: list[int]) -> tuple[int, int, int] 
                 if lo <= target < hi:
                     best, best_width = (t, r, c), width
     return best
+
+
+def locate_cell(page: ParsedPage, token_indexes: list[int]) -> tuple[int, int, int] | None:
+    """Find (table, row, cell) holding the first cited token that contains a digit."""
+    return _locate(page, token_indexes)
 
 
 def _has_digit(text: str) -> bool:
@@ -216,6 +221,7 @@ _PERIODISH_RE = re.compile(
 _OPENING_RE = re.compile(r"\b(?:beginning|opening)\b", re.IGNORECASE)
 _LETTERS_RE = re.compile(r"[A-Za-z]{3}")
 _TOTAL_LABEL_RE = re.compile(r"\b(?:total|consolidated)\b", re.IGNORECASE)
+_AMOUNT_RE = re.compile(r"[$€£]\s?\d")
 _PROSE_BEFORE_TOKENS = 120
 _PROSE_AFTER_TOKENS = 15
 _PROSE_PHRASE_CHARS = 70
@@ -328,16 +334,8 @@ def _column_span(labels: _Labels) -> Span:
     return Span(dates=tuple(dates), months=months)
 
 
-def _segment_problem(
-    table: list[list[str]],
-    layout: TableLayout,
-    hdr: list[int],
-    row_i: int,
-    cell_i: int,
-    ordinal: int,
-    n_values: int,
-) -> str | None:
-    """A table whose columns are segments is only quoted from its total column."""
+def _segment_label_count(table: list[list[str]], hdr: list[int]) -> int:
+    """Number of header cells that name something other than a period (a segment column)."""
     segments = 0
     for h in hdr:
         row = table[h]
@@ -356,6 +354,28 @@ def _segment_problem(
                 and not is_scale_or_unit_note(plain)
             ):
                 segments += 1
+    return segments
+
+
+def has_segment_columns(table: list[list[str]]) -> bool:
+    """True when the leading header rows of ``table`` name two or more non-period columns."""
+    header_rows = 0
+    while header_rows < min(len(table), _MAX_HEADER_ROWS) and is_header_row(table[header_rows]):
+        header_rows += 1
+    return _segment_label_count(table, list(range(header_rows))) >= 2
+
+
+def _segment_problem(
+    table: list[list[str]],
+    layout: TableLayout,
+    hdr: list[int],
+    row_i: int,
+    cell_i: int,
+    ordinal: int,
+    n_values: int,
+) -> str | None:
+    """A table whose columns are segments is only quoted from its total column."""
+    segments = _segment_label_count(table, hdr)
     if segments < 2:
         return None
     col = layout.cells[row_i][cell_i][2]
@@ -580,6 +600,12 @@ def _prose_judgement(page: ParsedPage, cited: list[int], doc: DocumentPeriod | N
     end = _SENTENCE_END_RE.search(after)
     if end:
         after = after[: end.start() + 1]
+    sentence = f"{before} {after}"
+    if (
+        len(_AMOUNT_RE.findall(sentence)) > 1
+        and len({d.key() for _s, _e, d in scan_dates(sentence)}) > 1
+    ):
+        return Judgement("the sentence gives several amounts and several dates")
     full_before = [(s, e, d) for s, e, d in scan_dates(before) if d.is_full()]
     full_after = [(s, e, d) for s, e, d in scan_dates(after) if d.is_full()]
     if full_before:
@@ -622,18 +648,25 @@ def judge_citation(
     return _prose_judgement(page, numeric, doc)
 
 
-_BLOCK_HEADING_MAX_CHARS = 60
+_BLOCK_HEADING_MAX_CHARS = 100
 
 
-def _block_heading(row: list[str]) -> str | None:
-    """The label of a text-only row that names a block of rows, such as a segment."""
+def _block_heading(row: list[str], *, colon: bool = False) -> str | None:
+    """The label of a text-only row that names a block of rows, such as a segment.
+
+    A heading that ends with a colon ("Net Sales:") only counts when ``colon`` is set; the
+    colon is then dropped from the label.
+    """
     if not row or any(cell.strip() for cell in row[1:]):
         return None
     label = " ".join(row[0].split())
+    if label.endswith(":"):
+        if not colon:
+            return None
+        label = label[:-1].rstrip()
     if (
         not label
         or len(label) > _BLOCK_HEADING_MAX_CHARS
-        or label.endswith(":")
         or _has_digit(label)
         or parse_dates(label)
         or _PERIODISH_RE.search(label)
@@ -643,18 +676,52 @@ def _block_heading(row: list[str]) -> str | None:
     return label
 
 
+def text_only_heading(row: list[str]) -> str | None:
+    """The label of a row that holds only words in its first cell (a block or section title).
+
+    Unlike a segment block heading this may name a period length ("Year-over-year ..."); rows
+    that name a date or a scale are not titles.
+    """
+    if not row or any(cell.strip() for cell in row[1:]):
+        return None
+    label = " ".join(row[0].split()).rstrip(":").strip()
+    if (
+        not _LETTERS_RE.search(label)
+        or len(label) > _BLOCK_HEADING_MAX_CHARS
+        or _has_digit(label)
+        or parse_dates(label)
+        or is_scale_or_unit_note(label)
+    ):
+        return None
+    return label
+
+
+@dataclass(slots=True)
+class _Block:
+    heading: str | None
+    colon: bool
+    keys: set[str] = field(default_factory=set)
+    last_label: str = ""
+
+
 def _row_key(label: str) -> str:
     return " ".join(label.lower().rstrip(":").split())
 
 
 def segment_row_problem(page: ParsedPage, token_ids: list[str]) -> str | None:
-    """Reject a consolidated-total citation that sits inside a named segment block.
+    """Reject a consolidated-total citation that sits in a segment table or segment block.
+
+    A table whose columns are segments is refused whole, its total column included: that
+    column adds up the segments, which need not be the consolidated figure.
 
     Segment tables list the same line items (revenue, operating income) once per segment,
     each block opened by a text-only row naming the segment, and once more for the total. A
     cell of a block whose heading is not a total or consolidated heading belongs to one
     segment, whatever its row label says. Tables whose rows are not repeated per block are
     not segment tables and are left alone.
+
+    A heading with a colon ("Net Sales:") whose block ends in a total or consolidated row
+    names the measure the block breaks down, not a segment, so its rows are not segment rows.
     """
     layouts = page.table_layouts
     if layouts is None:
@@ -666,24 +733,30 @@ def segment_row_problem(page: ParsedPage, token_ids: list[str]) -> str | None:
         return None
     t, row_i, _cell_i = located
     table = page.tables[t]
-    if row_i >= len(table) or _block_heading(table[row_i]) is not None:
+    if has_segment_columns(table):
+        return "the table has segment columns, a consolidated total is not read from it"
+    if row_i >= len(table) or _block_heading(table[row_i], colon=True) is not None:
         return None
-    blocks: list[tuple[str | None, set[str]]] = [(None, set())]
+    blocks: list[_Block] = [_Block(None, False)]
     row_block = 0
     for i, row in enumerate(table):
-        heading = _block_heading(row)
+        heading = _block_heading(row, colon=True)
         if heading is not None:
-            blocks.append((heading, set()))
+            blocks.append(_Block(heading, " ".join(row[0].split()).endswith(":")))
             continue
         if row and row[0].strip() and any(_has_digit(cell) for cell in row[1:]):
-            blocks[-1][1].add(_row_key(row[0]))
+            blocks[-1].keys.add(_row_key(row[0]))
+            blocks[-1].last_label = row[0]
         if i == row_i:
             row_block = len(blocks) - 1
-    heading, _keys = blocks[row_block]
+    block = blocks[row_block]
+    heading = block.heading
     if heading is None or _TOTAL_LABEL_RE.search(heading):
         return None
+    if block.colon and _TOTAL_LABEL_RE.search(block.last_label):
+        return None
     label = _row_key(table[row_i][0])
-    if sum(1 for _h, keys in blocks if label in keys) < 2:
+    if sum(1 for other in blocks if label in other.keys) < 2:
         return None
     return f"cited cell is inside the segment block {heading!r}, not the consolidated total"
 
