@@ -28,9 +28,12 @@ def test_ci_can_read_pull_requests_for_the_secret_scan() -> None:
     assert permissions["pull-requests"] == "read"
 
 
-def test_daily_pipeline_is_manual_only_with_time_limits() -> None:
+def test_daily_pipeline_runs_daily_and_by_hand_with_time_limits() -> None:
     workflow = _load("daily-pipeline.yml")
-    assert list(_triggers(workflow)) == ["workflow_dispatch"]
+    assert _triggers(workflow) == {
+        "schedule": [{"cron": "17 5 * * *"}],
+        "workflow_dispatch": None,
+    }
     build = workflow["jobs"]["build"]
     assert build["timeout-minutes"] == 45
     assert _step(build, "Extract and verify values")["timeout-minutes"] <= 30

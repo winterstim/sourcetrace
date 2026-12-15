@@ -1,8 +1,9 @@
 name: Daily pipeline
 
-# Manual runs only. The cron schedule is off because hosted minutes are limited; to bring it
-# back, add `schedule: [{cron: "17 5 * * *"}]` under `on:`.
+# Runs every day at 05:17 UTC, and by manual dispatch from main.
 on:
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:

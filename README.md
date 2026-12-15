@@ -119,7 +119,7 @@ Settings are read from environment variables; copy `.env.example` to `.env` for 
 
 ## Daily workflow
 
-`.github/workflows/daily-pipeline.yml` runs the pipeline above on GitHub Actions and deploys the site to GitHub Pages. It currently starts by manual dispatch from `main`; the cron schedule is documented in the file and can be switched back on.
+`.github/workflows/daily-pipeline.yml` runs the pipeline above on GitHub Actions and deploys the site to GitHub Pages. It runs every day at 05:17 UTC and can also be started by manual dispatch from `main`.
 
 - Secrets: `DATABASE_URL`, `SEC_USER_AGENT`, `COMPANIES_HOUSE_API_KEY`, `LLM_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_SHEET_ID`
 - Variables: `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `SITE_BASE_URL` (all optional; the defaults are the `google` protocol with `gemini-3.1-flash-lite` and the repository's Pages address)
